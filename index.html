@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Level Sensor Data Quality Overview</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<!-- HEADER -->
+<header id="ov-header" class="hdr">
+  <div class="hdr-brand">
+    <img class="hdr-logo" src="./logo.png" alt="City of Houston">
+    <span>Level Sensor Data Quality Overview</span>
+  </div>
+  <nav id="ov-vendor-nav">
+    <a href="./ADS/index.html" class="vendor-tile" style="--vc:#2563eb">
+      <span class="vt-name">ADS</span>
+      <span class="vt-count" id="vt-ct-ads">--</span>
+      <span class="vt-sub">sensors</span>
+    </a>
+    <a href="./SmartCover/index.html" class="vendor-tile" style="--vc:#7c3aed">
+      <span class="vt-name">SmartCover</span>
+      <span class="vt-count" id="vt-ct-sc">--</span>
+      <span class="vt-sub">sensors</span>
+    </a>
+    <a href="./USCubed/index.html" class="vendor-tile" style="--vc:#14b8a6">
+      <span class="vt-name">USCubed</span>
+      <span class="vt-count" id="vt-ct-us">--</span>
+      <span class="vt-sub">sensors</span>
+    </a>
+  </nav>
+</header>
+
+<!-- 3-COLUMN BODY -->
+<div id="ov-body">
+
+  <!-- LEFT SIDEBAR -->
+  <aside id="ov-sidebar">
+
+    <div class="sb-section">
+      <span class="sb-label">Classification</span>
+      <div class="chip-row">
+        <button class="cls-chip on" data-cls="Good"     style="background:#41b9a8">Good     <span class="chip-ct" id="ct-good">--</span></button>
+        <button class="cls-chip on" data-cls="Moderate" style="background:#e6a52e">Moderate <span class="chip-ct" id="ct-mod">--</span></button>
+        <button class="cls-chip on" data-cls="Critical" style="background:#cf4336">Critical <span class="chip-ct" id="ct-crit">--</span></button>
+        <button class="cls-chip on" data-cls="No_Data"  style="background:#7c9ab8">No Data  <span class="chip-ct" id="ct-nd">--</span></button>
+      </div>
+    </div>
+
+    <div class="sb-section">
+      <span class="sb-label">Vendor</span>
+      <div class="vnd-row">
+        <button class="vnd-toggle on" data-vendor="ADS">ADS</button>
+        <button class="vnd-toggle on" data-vendor="SmartCover">SmartCover</button>
+        <button class="vnd-toggle on" data-vendor="USCubed">USCubed</button>
+      </div>
+    </div>
+
+    <div class="sb-section">
+      <label class="sb-label" for="f-svc">Service Area</label>
+      <select id="f-svc" class="ov-select">
+        <option value="">All Areas</option>
+      </select>
+    </div>
+
+    <div class="sb-section sb-locations">
+      <span class="sb-label">Locations</span>
+      <input id="f-loc-search" class="ov-search" placeholder="Search sensors..." autocomplete="off">
+      <div id="location-list"></div>
+    </div>
+
+  </aside>
+
+  <!-- CENTER MAP -->
+  <div id="ov-map-wrap">
+    <div id="ov-map"></div>
+    <div id="map-legend">
+      <div class="leg-title">DQS Class</div>
+      <div class="leg-row"><span class="leg-dot" style="color:#41b9a8;background:#41b9a820"></span>Good</div>
+      <div class="leg-row"><span class="leg-dot" style="color:#e6a52e;background:#e6a52e20"></span>Moderate</div>
+      <div class="leg-row"><span class="leg-dot" style="color:#cf4336;background:#cf433620"></span>Critical</div>
+      <div class="leg-row"><span class="leg-dot" style="color:#7c9ab8;background:#7c9ab820"></span>No Data</div>
+      <div class="leg-sep"></div>
+      <div class="leg-title">Vendor</div>
+      <div class="leg-row"><span class="leg-dot" style="color:#2563eb;background:#2563eb20"></span>ADS</div>
+      <div class="leg-row"><span class="leg-dm" style="color:#7c3aed;background:#7c3aed20"></span>SmartCover</div>
+      <div class="leg-row"><span class="leg-sq" style="color:#14b8a6;background:#14b8a620"></span>USCubed</div>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <aside id="ov-detail">
+    <div id="detail-empty">
+      <div class="de-icon">&#128205;</div>
+      <p>Click a sensor on the map<br>to view details</p>
+    </div>
+    <div id="detail-content">
+
+      <div id="det-header"></div>
+
+      <div class="det-section">
+        <div class="det-section-title">DQS Weekly Trend</div>
+        <div class="det-chart-wrap" style="height:130px">
+          <canvas id="det-dqs-canvas"></canvas>
+        </div>
+        <div class="det-no-data" id="det-dqs-empty" style="display:none">No historical data</div>
+      </div>
+
+      <div class="det-section">
+        <div class="det-section-title">Current Week Components</div>
+        <div class="det-chart-wrap" style="height:100px">
+          <canvas id="det-comp-canvas"></canvas>
+        </div>
+        <div class="det-no-data" id="det-comp-empty" style="display:none">No component data</div>
+      </div>
+
+      <div class="det-section">
+        <div class="det-section-title">Recent Depth Readings</div>
+        <div class="det-chart-wrap" style="height:120px">
+          <canvas id="det-spark-canvas"></canvas>
+        </div>
+        <div class="det-no-data" id="det-spark-empty" style="display:none">No readings available</div>
+      </div>
+
+      <div class="det-section" style="border-bottom:none">
+        <div class="det-section-title">Site Info</div>
+        <div class="stats-row" id="det-stats"></div>
+      </div>
+
+    </div>
+  </aside>
+
+</div><!-- /ov-body -->
+
+<!-- APP LOGIC -->
+<script>
+'use strict';
+
+const VENDOR_COLOR = { ADS:'#2563eb', SmartCover:'#7c3aed', USCubed:'#14b8a6' };
+const CLS_COLOR    = { Good:'#41b9a8', Moderate:'#e6a52e', Critical:'#cf4336', No_Data:'#7c9ab8' };
+const VENDOR_SHAPE = { ADS:'ov-shape-circle', SmartCover:'ov-shape-diamond', USCubed:'ov-shape-square' };
+const VT_CT_IDS    = { ADS:'vt-ct-ads', SmartCover:'vt-ct-sc', USCubed:'vt-ct-us' };
+const LOC_LIST_CAP = 300;
+
+const F = {
+  classes:     new Set(['Good','Moderate','Critical','No_Data']),
+  vendors:     new Set(['ADS','SmartCover','USCubed']),
+  serviceArea: '',
+  locSearch:   '',
+};
+
+let map, markerLayerGroup;
+const markerMap    = new Map();
+let selectedSensor = null;
+let dqsTrendChart  = null;
+let compChart      = null;
+let sparkChart     = null;
+
+window.VENDORS = {};
+
+function captureVendor(key) {
+  window.VENDORS[key] = {
+    DQS_ROWS:        window.DQS_ROWS        || [],
+    SENSOR_READINGS: window.SENSOR_READINGS || {},
+    WEEKS:           window.WEEKS           || [],
+    CURRENT_WEEK:    window.CURRENT_WEEK    || null,
+    SERVICE_AREAS:   window.SERVICE_AREAS   || [],
+    LAST_REFRESH:    window.LAST_REFRESH    || '--',
+  };
+}
+
+function buildAllSensors() {
+  window.ALL_SENSORS = [];
+  for (const vendor of ['ADS','SmartCover','USCubed']) {
+    const v = window.VENDORS[vendor];
+    for (const row of v.DQS_ROWS) {
+      const wd  = v.CURRENT_WEEK ? (row.weeks || {})[v.CURRENT_WEEK] : null;
+      const cls = (wd && wd.class) || row.current_class || 'No_Data';
+      window.ALL_SENSORS.push({ ...row, vendor, _cls: cls });
+    }
+  }
+}
+
+function initMap() {
+  map = L.map('ov-map', { zoomControl:true, preferCanvas:true })
+          .setView([29.76, -95.37], 10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    maxZoom: 19,
+  }).addTo(map);
+  markerLayerGroup = L.layerGroup().addTo(map);
+}
+
+function makeIcon(sensor, selected) {
+  const sz     = selected ? 14 : 9;
+  const border = CLS_COLOR[sensor._cls] || '#7c9ab8';
+  const fill   = VENDOR_COLOR[sensor.vendor];
+  const shape  = VENDOR_SHAPE[sensor.vendor];
+  const outline = selected ? 'outline:2px solid rgba(255,255,255,.9);outline-offset:2px;' : '';
+  const glow    = 'box-shadow:0 0 ' + (selected?10:5) + 'px ' + border + (selected?'99':'55') + ';';
+  const html    = '<span class="ov-marker-dot ' + shape + '" style="display:block;width:' + sz + 'px;height:' + sz + 'px;background:' + fill + ';border:2px solid ' + border + ';' + outline + glow + '"></span>';
+  const pad = selected ? 6 : 4;
+  return L.divIcon({
+    className:'', html,
+    iconSize:   [sz+pad, sz+pad],
+    iconAnchor: [(sz+pad)/2, (sz+pad)/2],
+    popupAnchor:[0, -(sz+pad)/2],
+  });
+}
+
+function makePopupHtml(s) {
+  const v   = window.VENDORS[s.vendor];
+  const wd  = v.CURRENT_WEEK ? (s.weeks||{})[v.CURRENT_WEEK] : null;
+  const dqs = wd ? wd.dqs : s.current_dqs;
+  const cls = (wd&&wd.class) || s.current_class || 'No_Data';
+  return '<div style="font-family:Segoe UI,Arial,sans-serif">'
+    + '<div style="font-weight:800;font-size:13px;color:#eff5fb;margin-bottom:4px">' + esc(s.site_name) + '</div>'
+    + '<div style="font-size:11px;margin-bottom:3px"><span style="color:' + VENDOR_COLOR[s.vendor] + ';font-weight:700">' + s.vendor + '</span>'
+    + ' &middot; <span style="color:' + CLS_COLOR[cls] + ';font-weight:700">' + cls.replace('_',' ') + '</span></div>'
+    + (dqs!=null ? '<div style="font-size:12px;color:#b4c0d0">DQS <strong style="color:#eff5fb">' + dqs.toFixed(1) + '</strong></div>' : '')
+    + (s.service_area ? '<div style="font-size:11px;color:#8aa0bc;margin-top:3px">' + esc(s.service_area) + '</div>' : '')
+    + '</div>';
+}
+
+function renderAllMarkers() {
+  markerLayerGroup.clearLayers();
+  markerMap.clear();
+  for (const s of window.ALL_SENSORS) {
+    if (s.lat==null || s.lon==null) continue;
+    const marker = L.marker([s.lat,s.lon], { icon:makeIcon(s,false) });
+    marker.bindPopup(makePopupHtml(s), { maxWidth:220 });
+    marker.on('click', () => {
+      if (!F.vendors.has(s.vendor) || !F.classes.has(s._cls)) return;
+      selectSensor(s);
+    });
+    marker.addTo(markerLayerGroup);
+    markerMap.set(s.vendor+':'+s.site_name, marker);
+  }
+}
+
+function getVisibleSensors() {
+  const q = F.locSearch.toLowerCase();
+  return window.ALL_SENSORS.filter(s => {
+    if (!F.vendors.has(s.vendor))                          return false;
+    if (!F.classes.has(s._cls))                            return false;
+    if (F.serviceArea && s.service_area!==F.serviceArea)   return false;
+    if (q && !s.site_name.toLowerCase().includes(q))       return false;
+    return true;
+  });
+}
+
+function applyFilters() {
+  const visible    = getVisibleSensors();
+  const visibleSet = new Set(visible.map(s => s.vendor+':'+s.site_name));
+  for (const [key,m] of markerMap) m.setOpacity(visibleSet.has(key) ? 1 : 0);
+  const counts = { Good:0, Moderate:0, Critical:0, No_Data:0 };
+  for (const s of visible) counts[s._cls]=(counts[s._cls]||0)+1;
+  document.getElementById('ct-good').textContent  = counts.Good;
+  document.getElementById('ct-mod').textContent   = counts.Moderate;
+  document.getElementById('ct-crit').textContent  = counts.Critical;
+  document.getElementById('ct-nd').textContent    = counts.No_Data;
+  renderLocationList(visible);
+}
+
+function populateSidebar() {
+  for (const vendor of ['ADS','SmartCover','USCubed']) {
+    document.getElementById(VT_CT_IDS[vendor]).textContent =
+      window.VENDORS[vendor].DQS_ROWS.length;
+  }
+  const areas = new Set();
+  for (const vendor of ['ADS','SmartCover','USCubed'])
+    for (const a of (window.VENDORS[vendor].SERVICE_AREAS||[])) if(a) areas.add(a);
+  const sel = document.getElementById('f-svc');
+  [...areas].sort().forEach(a => {
+    const o = document.createElement('option');
+    o.value = a; o.textContent = a; sel.appendChild(o);
+  });
+}
+
+function renderLocationList(sensors) {
+  const list    = document.getElementById('location-list');
+  const frag    = document.createDocumentFragment();
+  const shown   = sensors.slice(0, LOC_LIST_CAP);
+  const overflow = sensors.length - shown.length;
+  for (const s of shown) {
+    const row = document.createElement('div');
+    row.className = 'loc-row' + (selectedSensor &&
+      selectedSensor.vendor===s.vendor && selectedSensor.site_name===s.site_name ? ' active' : '');
+    row.dataset.key = s.vendor+':'+s.site_name;
+    const dot  = document.createElement('span');
+    dot.className = 'loc-dot'; dot.style.background = CLS_COLOR[s._cls]||'#7c9ab8';
+    const name = document.createElement('span');
+    name.className = 'loc-name'; name.textContent = s.site_name;
+    const badge = document.createElement('span');
+    badge.className = 'loc-vbadge'; badge.style.color = VENDOR_COLOR[s.vendor];
+    badge.textContent = s.vendor==='SmartCover' ? 'SC' : s.vendor;
+    row.append(dot, name, badge);
+    row.addEventListener('click', () => {
+      if (s.lat!=null&&s.lon!=null)
+        map.setView([s.lat,s.lon], Math.max(map.getZoom(),14), {animate:true});
+      selectSensor(s);
+    });
+    frag.appendChild(row);
+  }
+  if (overflow>0) {
+    const note = document.createElement('div');
+    note.className = 'loc-notice';
+    note.textContent = 'Showing ' + shown.length + ' of ' + sensors.length + ' -- search to filter';
+    frag.appendChild(note);
+  }
+  list.innerHTML = ''; list.appendChild(frag);
+}
+
+function syncLocationList(s) {
+  document.querySelectorAll('.loc-row').forEach(r =>
+    r.classList.toggle('active', r.dataset.key===s.vendor+':'+s.site_name));
+  const active = document.querySelector('.loc-row.active');
+  if (active) active.scrollIntoView({block:'nearest',behavior:'smooth'});
+}
+
+function selectSensor(s) {
+  if (selectedSensor) {
+    const prev = markerMap.get(selectedSensor.vendor+':'+selectedSensor.site_name);
+    if (prev) prev.setIcon(makeIcon(selectedSensor, false));
+  }
+  selectedSensor = s;
+  const m = markerMap.get(s.vendor+':'+s.site_name);
+  if (m) {
+    m.setIcon(makeIcon(s, true));
+    if (s.lat!=null&&s.lon!=null)
+      map.setView([s.lat,s.lon], Math.max(map.getZoom(),13), {animate:true});
+  }
+  document.getElementById('detail-empty').style.display   = 'none';
+  document.getElementById('detail-content').style.display = 'flex';
+  renderDetailHeader(s);
+  renderDqsTrendChart(s);
+  renderComponentChart(s);
+  renderSparklineChart(s);
+  renderDetailStats(s);
+  syncLocationList(s);
+}
+
+function renderDetailHeader(s) {
+  const v  = window.VENDORS[s.vendor];
+  const wd = v.CURRENT_WEEK ? (s.weeks||{})[v.CURRENT_WEEK] : null;
+  const cls = (wd&&wd.class) || s.current_class || 'No_Data';
+  const dqs = wd ? wd.dqs : s.current_dqs;
+  const cc  = CLS_COLOR[cls] || '#7c9ab8';
+  document.getElementById('det-header').innerHTML =
+    '<div class="det-site-name">' + esc(s.site_name) + '</div>'
+    + '<div class="det-meta">' + esc(s.service_area||'--') + '</div>'
+    + '<div class="det-badges">'
+    + '<span class="vendor-badge" style="background:' + VENDOR_COLOR[s.vendor] + '">' + s.vendor + '</span>'
+    + '<span class="cls-badge" style="color:' + cc + ';background:' + cc + '22;border:1px solid ' + cc + '55">' + cls.replace('_',' ') + '</span>'
+    + '<span class="dqs-score">DQS <strong>' + (dqs!=null?dqs.toFixed(1):'--') + '</strong></span>'
+    + '</div>';
+}
+
+function resetCanvas(id) {
+  const old = document.getElementById(id);
+  const neo = document.createElement('canvas');
+  neo.id = id;
+  old.parentNode.replaceChild(neo, old);
+  return neo;
+}
+
+function renderDqsTrendChart(s) {
+  if (dqsTrendChart) { dqsTrendChart.destroy(); dqsTrendChart=null; }
+  const v     = window.VENDORS[s.vendor];
+  const weeks = (v.WEEKS||[]).slice(-26);
+  const data  = weeks.map(w => { const wd=(s.weeks||{})[w]; return wd&&wd.dqs!=null?wd.dqs:null; });
+  const hasAny = data.some(d=>d!=null);
+  document.getElementById('det-dqs-canvas').style.display = hasAny ? 'block' : 'none';
+  document.getElementById('det-dqs-empty').style.display  = hasAny ? 'none'  : 'flex';
+  if (!hasAny) return;
+  const cc = CLS_COLOR[s._cls]||'#5da8ff';
+  dqsTrendChart = new Chart(resetCanvas('det-dqs-canvas').getContext('2d'), {
+    type:'line',
+    data:{
+      labels: weeks.map(w=>w.replace('YR','').replace('W',' W')),
+      datasets:[{data,borderColor:cc,backgroundColor:cc+'22',borderWidth:2,
+        pointRadius:2,pointHoverRadius:4,fill:true,spanGaps:false,tension:0.3}],
+    },
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      scales:{
+        x:{ticks:{color:'#b4c0d0',maxTicksLimit:6,font:{size:9}},grid:{color:'rgba(113,143,184,.07)'}},
+        y:{min:0,max:100,ticks:{color:'#b4c0d0',font:{size:9},maxTicksLimit:5},grid:{color:'rgba(113,143,184,.07)'}},
+      },
+      plugins:{legend:{display:false},tooltip:{backgroundColor:'#0f1e30',titleColor:'#eff5fb',
+        bodyColor:'#b4c0d0',borderColor:'rgba(113,143,184,.3)',borderWidth:1,
+        callbacks:{label:ctx=>ctx.raw!=null?'DQS: '+ctx.raw.toFixed(1):'No data'}}},
+    },
+  });
+}
+
+function renderComponentChart(s) {
+  if (compChart) { compChart.destroy(); compChart=null; }
+  const v  = window.VENDORS[s.vendor];
+  const wd = v.CURRENT_WEEK ? (s.weeks||{})[v.CURRENT_WEEK] : null;
+  const cur = s.current||{};
+  const completeness = wd ? wd.completeness : cur.completeness;
+  const flatline     = wd ? wd.flatline     : cur.flatline;
+  const spike        = wd ? wd.spike        : cur.spike;
+  const downtime     = wd ? wd.downtime     : cur.downtime;
+  const allNull = [completeness,flatline,spike,downtime].every(v=>v==null);
+  document.getElementById('det-comp-canvas').style.display = allNull ? 'none'  : 'block';
+  document.getElementById('det-comp-empty').style.display  = allNull ? 'flex'  : 'none';
+  if (allNull) return;
+  compChart = new Chart(resetCanvas('det-comp-canvas').getContext('2d'), {
+    type:'bar',
+    data:{
+      labels:['Completeness','Flatline','Spikes','Downtime'],
+      datasets:[{data:[completeness??0,flatline??0,spike??0,downtime??0],
+        backgroundColor:['#41b9a8','#cf4336','#d46b2d','#7c9ab8'],
+        borderRadius:4,borderSkipped:false}],
+    },
+    options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,animation:false,
+      layout:{padding:{right:42}},
+      scales:{
+        x:{min:0,max:100,ticks:{color:'#b4c0d0',font:{size:9},callback:v=>v+'%'},grid:{color:'rgba(113,143,184,.07)'}},
+        y:{ticks:{color:'#b4c0d0',font:{size:10}},grid:{display:false}},
+      },
+      plugins:{legend:{display:false},tooltip:{backgroundColor:'#0f1e30',titleColor:'#eff5fb',
+        bodyColor:'#b4c0d0',borderColor:'rgba(113,143,184,.3)',borderWidth:1,
+        callbacks:{label:ctx=>(ctx.raw!=null?ctx.raw.toFixed(1):0)+'%'}}},
+    },
+    plugins:[{
+      id:'barLabels',
+      afterDatasetsDraw(chart) {
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.font = '9px "Segoe UI",Arial,sans-serif';
+        ctx.fillStyle = '#b4c0d0';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        chart.getDatasetMeta(0).data.forEach((bar, i) => {
+          const val = chart.data.datasets[0].data[i];
+          ctx.fillText((val??0).toFixed(1)+'%', bar.x + 5, bar.y);
+        });
+        ctx.restore();
+      },
+    }],
+  });
+}
+
+function downsample(arr, max) {
+  if (arr.length<=max) return arr;
+  const step = Math.ceil(arr.length/max);
+  return arr.filter((_,i)=>i%step===0);
+}
+
+function renderSparklineChart(s) {
+  if (sparkChart) { sparkChart.destroy(); sparkChart=null; }
+  const readings = (window.VENDORS[s.vendor].SENSOR_READINGS||{})[s.site_name]||[];
+  document.getElementById('det-spark-canvas').style.display = readings.length ? 'block' : 'none';
+  document.getElementById('det-spark-empty').style.display  = readings.length ? 'none'  : 'flex';
+  if (!readings.length) return;
+  const pts  = downsample(readings, 500);
+  const data = pts.map(([ts,v])=>({x:ts,y:v}));
+  const vc   = VENDOR_COLOR[s.vendor];
+  const datasets = [{data,borderColor:vc,backgroundColor:vc+'18',
+    borderWidth:1.5,pointRadius:0,fill:true,tension:0.2}];
+  if (s.manhole_depth!=null && data.length>=2) {
+    datasets.push({
+      data:[{x:data[0].x,y:s.manhole_depth},{x:data[data.length-1].x,y:s.manhole_depth}],
+      borderColor:'rgba(230,165,46,.6)',borderWidth:1.5,borderDash:[5,4],
+      pointRadius:0,fill:false,
+    });
+  }
+  sparkChart = new Chart(resetCanvas('det-spark-canvas').getContext('2d'), {
+    type:'line', data:{datasets},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      scales:{
+        x:{type:'linear',ticks:{color:'#b4c0d0',maxTicksLimit:5,font:{size:9},
+            callback:v=>new Date(v).toLocaleDateString('en-US',{month:'short',day:'numeric'})},
+          grid:{color:'rgba(113,143,184,.07)'}},
+        y:{beginAtZero:false,ticks:{color:'#b4c0d0',font:{size:9},maxTicksLimit:5},
+          grid:{color:'rgba(113,143,184,.07)'}},
+      },
+      plugins:{legend:{display:false},tooltip:{backgroundColor:'#0f1e30',titleColor:'#eff5fb',
+        bodyColor:'#b4c0d0',borderColor:'rgba(113,143,184,.3)',borderWidth:1,
+        callbacks:{
+          title:ctx=>new Date(ctx[0].parsed.x).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}),
+          label:ctx=>'Level: '+(ctx.parsed.y!=null?ctx.parsed.y.toFixed(2):'--'),
+        }}},
+    },
+  });
+}
+
+function renderDetailStats(s) {
+  document.getElementById('det-stats').innerHTML =
+    '<div class="stat-pill"><span class="stat-label">Manhole Depth</span>'
+    + '<span class="stat-val">' + (s.manhole_depth!=null?s.manhole_depth+' in':'--') + '</span></div>'
+    + '<div class="stat-pill"><span class="stat-label">Install Date</span>'
+    + '<span class="stat-val">' + (s.install_date||'--') + '</span></div>'
+    + '<div class="stat-pill"><span class="stat-label">Meter Basin</span>'
+    + '<span class="stat-val">' + esc(s.meter_basin||'--') + '</span></div>';
+}
+
+function wireEvents() {
+  document.querySelectorAll('.cls-chip').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const c = btn.dataset.cls;
+      F.classes.has(c) ? (F.classes.delete(c),btn.classList.remove('on'))
+                       : (F.classes.add(c),   btn.classList.add('on'));
+      applyFilters();
+    }));
+  document.querySelectorAll('.vnd-toggle').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const v = btn.dataset.vendor;
+      F.vendors.has(v) ? (F.vendors.delete(v),btn.classList.remove('on'))
+                       : (F.vendors.add(v),   btn.classList.add('on'));
+      applyFilters();
+    }));
+  document.getElementById('f-svc').addEventListener('change', e => {
+    F.serviceArea = e.target.value; applyFilters();
+  });
+  let debounce;
+  document.getElementById('f-loc-search').addEventListener('input', e => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => { F.locSearch=e.target.value; applyFilters(); }, 120);
+  });
+}
+
+function esc(str) {
+  return String(str??'')
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function boot() {
+  buildAllSensors();
+  initMap();
+  wireEvents();
+  populateSidebar();
+  renderAllMarkers();
+  applyFilters();
+  map.invalidateSize();
+}
+</script>
+
+<!-- DATA: loaded sequentially; each captured before next overwrites globals -->
+<script src="ADS/data.js"></script>
+<script>captureVendor('ADS');</script>
+
+<script src="SmartCover/data.js"></script>
+<script>captureVendor('SmartCover');</script>
+
+<script src="USCubed/data-core.js"></script>
+<script>captureVendor('USCubed'); boot();</script>
+
+</body>
+</html>

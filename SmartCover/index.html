@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SmartCover Data Quality Tracker</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
+  <script src="data.js"></script>
+  <style>
+    html, body { height: 100%; overflow: hidden; }
+    body { display: flex; flex-direction: column; }
+
+    /* ── Topbar tweaks ─────────────────────────────────────────────── */
+    .topbar { padding: 12px 20px 10px; flex-shrink: 0; }
+    .topbar h1 { font-size: 24px; }
+    .topbar p  { font-size: 13px; margin-top: 3px; }
+    .topbar-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .top-select {
+      height: 36px; border-radius: 10px;
+      border: 1px solid rgba(108,143,186,0.36);
+      background: #102032; color: var(--text);
+      padding: 0 10px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .cls-chip {
+      border: 0; border-radius: 999px; height: 28px; padding: 0 11px;
+      font: inherit; font-size: 12px; font-weight: 700;
+      color: rgba(255,255,255,0.92); cursor: pointer;
+      opacity: 0.38; transition: opacity .15s;
+    }
+    .cls-chip.on { opacity: 1; }
+
+    /* ── Main 2-col grid ───────────────────────────────────────────── */
+    #app { flex: 1; min-height: 0; display: grid; grid-template-columns: 296px 1fr; overflow: hidden; }
+
+    /* ── Left column ───────────────────────────────────────────────── */
+    #left { display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+    #left-filters { padding: 10px 12px 6px; flex-shrink: 0; }
+    .lf-label { display: block; font-size: 11px; font-weight: 700; color: var(--muted);
+                text-transform: uppercase; letter-spacing: .05em; margin: 8px 0 4px; }
+    .lf-select {
+      width: 100%; height: 34px; border-radius: 8px;
+      border: 1px solid rgba(108,143,186,0.32);
+      background: rgba(10,18,30,0.7); color: var(--text);
+      padding: 0 10px; font: inherit; font-size: 13px;
+    }
+    .lf-divider { height: 1px; background: var(--border); margin: 10px 0 8px; }
+    .lf-section-hd { font-size: 11px; font-weight: 700; color: rgba(180,192,208,0.65);
+                     text-transform: uppercase; letter-spacing: .05em; margin-bottom: 7px; }
+
+    /* count KPI cards (2×2 grid) */
+    .count-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .count-card {
+      background: linear-gradient(180deg,rgba(26,39,57,0.96),rgba(20,31,47,0.96));
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 6px 8px 5px; text-align: center;
+    }
+    .count-card-top { width: 100%; height: 3px; border-radius: 999px; margin-bottom: 5px; }
+    .count-label { font-size: 11px; color: var(--muted); font-weight: 600; }
+    .count-val   { font-size: 22px; font-weight: 700; line-height: 1.1; margin-top: 2px; }
+
+    /* map fills the rest of left col */
+    #map-wrap { flex: 1; min-height: 0; position: relative; }
+    #leaflet-map { width: 100%; height: 100%; background: #102032; }
+    .map-legend { font-size: 12px; gap: 10px; left: 10px; bottom: 10px; right: auto; }
+
+    /* ── Right area ─────────────────────────────────────────────────── */
+    #right { display: grid; grid-template-rows: 1fr 1fr; overflow: hidden; }
+
+    /* pivot table section (top half) */
+    #pivot-section { display: flex; flex-direction: column; overflow: hidden;
+                     border-bottom: 1px solid var(--border); padding: 10px 14px 0; }
+    #pivot-wrap {
+      flex: 1; min-height: 0; overflow: auto;
+      border-radius: 10px; border: 1px solid rgba(113,143,184,0.18);
+    }
+    #piv { width: max-content; border-collapse: collapse; }
+    #piv th, #piv td { padding: 6px 5px; font-size: 12px; white-space: nowrap;
+                       border-bottom: 1px solid rgba(113,144,186,0.1); }
+    #piv thead th { background: rgba(31,48,70,0.97); color: rgba(222,232,244,0.84);
+                    font-weight: 700; position: sticky; top: 0; z-index: 2; text-align: center; min-width: 50px; }
+    #piv td { text-align: center; font-size: 12px; font-weight: 600; }
+    .piv-site { text-align: left !important; font-weight: 600; font-size: 12px;
+                min-width: 110px; position: sticky; left: 0; z-index: 1;
+                background: rgba(18,30,48,0.97); padding-left: 10px !important; }
+    #piv thead .piv-site { z-index: 3; }
+    #piv tbody tr { cursor: pointer; transition: filter .12s; }
+    #piv tbody tr:nth-child(odd) td  { background-origin: padding-box; }
+    #piv tbody tr:hover td:not(.piv-site) { filter: brightness(1.3); }
+    #piv tbody tr:hover .piv-site { background: rgba(35,55,85,0.97); }
+    #piv tbody tr.sel .piv-site   { background: rgba(35,60,100,0.97); }
+    #piv tbody tr.sel td { outline: 1px solid rgba(93,168,255,0.3); }
+    .piv-good { background: rgba(56,190,164,0.18); color: #5dd4be; }
+    .piv-mod  { background: rgba(226,170,48,0.18);  color: #e2b030; }
+    .piv-crit { background: rgba(219,75,61,0.18);   color: #f07068; }
+    .piv-nd   { background: rgba(120,154,184,0.08); color: #7c9ab8; }
+    .piv-cur  { outline: 2px solid rgba(93,168,255,0.55) !important; outline-offset: -1px; }
+
+    /* bottom section: chart | metric cards */
+    #bottom { display: grid; grid-template-columns: 1fr 158px; overflow: hidden; }
+    #chart-section { display: flex; flex-direction: column; padding: 10px 14px 10px;
+                     border-right: 1px solid var(--border); overflow: hidden; }
+    .chart-hd { flex-shrink: 0; display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+    .chart-legend-row { flex-shrink: 0; display: flex; gap: 14px; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+    .cl-swatch { display: inline-block; width: 18px; height: 3px; border-radius: 99px; vertical-align: middle; margin-right: 4px; }
+    /* chart-wrap must NOT have min-height:0 with all-absolute children — that collapses it to 0px */
+    #chart-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    #sensor-canvas { flex: 1; min-height: 0; display: none; }
+    #chart-empty { flex: 1; display: flex; align-items: center;
+                   justify-content: center; color: var(--muted); font-size: 14px; }
+
+    /* right metric cards */
+    #metric-cards { display: flex; flex-direction: column; }
+    .mc {
+      flex: 1; padding: 0 12px; display: flex; flex-direction: column; justify-content: center;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg,rgba(26,39,57,0.96),rgba(20,31,47,0.96));
+    }
+    .mc:last-child { border-bottom: 0; }
+    .mc-label { font-size: 11px; font-weight: 700; color: var(--muted);
+                text-transform: uppercase; letter-spacing: .04em; }
+    .mc-val   { font-size: 24px; font-weight: 700; margin-top: 4px; line-height: 1; }
+    .mc-sub   { font-size: 11px; color: var(--muted); margin-top: 3px; }
+
+    /* subtab active indicator sits on the border-bottom of .subtabs */
+    .subtab.active::after { bottom: -15px; }
+    /* tab panes — active pane must be flex not block to fill height */
+    .tab-pane { display: none; }
+    .tab-pane.active { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+    /* trend panes */
+    .trend-topbar { flex-shrink:0; display:flex; align-items:center; justify-content:space-between;
+                    padding:12px 24px; border-bottom:1px solid var(--border); }
+    .trend-title  { font-size:22px; font-weight:700; }
+    .trend-sub    { font-size:13px; color:var(--muted); margin-top:3px; }
+    .trend-chart-area { flex:1; min-height:0; padding:20px 24px 16px; position:relative; }
+    .trend-chart-area canvas { position:absolute; inset:20px 24px 16px; }
+
+    /* Leaflet popup dark override */
+    .leaflet-popup-content-wrapper { background: #17273a !important; color: #eff5fb !important;
+      border: 1px solid rgba(113,143,184,0.3) !important; box-shadow: 0 6px 18px rgba(0,0,0,0.45) !important; }
+    .leaflet-popup-tip { background: #17273a !important; }
+    .leaflet-popup-close-button { color: rgba(180,192,208,0.7) !important; }
+  </style>
+</head>
+<body>
+
+<!-- ══ TOPBAR ══════════════════════════════════════════════════════════ -->
+<header class="topbar">
+  <div>
+    <h1>SmartCover Data Quality Tracker</h1>
+    <p id="topbar-sub" class="muted">—</p>
+  </div>
+
+  <div class="topbar-filters">
+    <select class="top-select" id="f-site" style="min-width:130px;">
+      <option value="">All Sites</option>
+    </select>
+    <select class="top-select" id="f-week" style="min-width:110px;"></select>
+    <button class="cls-chip on" data-cls="Good"    style="background:#2aaa90;">Good</button>
+    <button class="cls-chip on" data-cls="Moderate" style="background:#b07818;">Moderate</button>
+    <button class="cls-chip on" data-cls="Critical" style="background:#b03020;">Critical</button>
+    <button class="cls-chip on" data-cls="No_Data"  style="background:#4a6880;">No Data</button>
+    <button class="reset-btn" id="reset-btn" style="width:auto;height:32px;padding:0 14px;margin:0;font-size:13px;">Reset</button>
+  </div>
+
+  <div class="topbar-actions">
+    <span class="version-pill" id="week-pill" style="font-size:13px;height:34px;">—</span>
+    <span class="version-pill" style="background:rgba(62,199,194,0.14);border-color:rgba(62,199,194,0.3);height:34px;font-size:13px;">
+      <span class="pill-dot"></span><span id="sensor-count">—</span>&nbsp;sensors
+    </span>
+  </div>
+</header>
+
+<!-- ══ SUBTABS ══════════════════════════════════════════════════════════ -->
+<nav class="subtabs">
+  <button class="subtab active" data-tab="detail">Detail</button>
+  <button class="subtab" data-tab="weekly">Week Level Trend</button>
+  <button class="subtab" data-tab="monthly">Monthly Level Trend</button>
+</nav>
+
+<!-- ══ TAB PANES ═══════════════════════════════════════════════════════ -->
+<div class="tab-pane active" id="pane-detail">
+
+<!-- ══ APP ════════════════════════════════════════════════════════════ -->
+<div id="app">
+
+  <!-- ── LEFT COLUMN ─────────────────────────────────────────────────── -->
+  <aside id="left">
+    <div id="left-filters">
+      <label class="lf-label">Service Area</label>
+      <select class="lf-select" id="f-svc"><option value="">All</option></select>
+
+      <label class="lf-label">Meter Basin</label>
+      <select class="lf-select" id="f-basin"><option value="">All</option></select>
+
+      <div class="lf-divider"></div>
+      <div class="lf-section-hd">Summary — <span id="lf-week-label">—</span></div>
+
+      <div class="count-grid">
+        <div class="count-card">
+          <div class="count-card-top" style="background:#38bea4;"></div>
+          <div class="count-label">Good</div>
+          <div class="count-val" id="kpi-good" style="color:#38bea4;">—</div>
+        </div>
+        <div class="count-card">
+          <div class="count-card-top" style="background:#e2aa30;"></div>
+          <div class="count-label">Moderate</div>
+          <div class="count-val" id="kpi-mod" style="color:#e2aa30;">—</div>
+        </div>
+        <div class="count-card">
+          <div class="count-card-top" style="background:#db4b3d;"></div>
+          <div class="count-label">Critical</div>
+          <div class="count-val" id="kpi-crit" style="color:#db4b3d;">—</div>
+        </div>
+        <div class="count-card">
+          <div class="count-card-top" style="background:#7c9ab8;"></div>
+          <div class="count-label">No Data</div>
+          <div class="count-val" id="kpi-nodata" style="color:#7c9ab8;">—</div>
+        </div>
+      </div>
+    </div><!-- /left-filters -->
+
+    <!-- MAP -->
+    <div id="map-wrap">
+      <div id="leaflet-map"></div>
+      <div class="map-legend map-scale" style="position:absolute;right:auto;min-width:unset;display:flex;">
+        <span><span class="legend-dot" style="background:#38bea4;"></span>Good</span>
+        <span><span class="legend-dot" style="background:#e2aa30;"></span>Moderate</span>
+        <span><span class="legend-dot" style="background:#db4b3d;"></span>Critical</span>
+        <span><span class="legend-dot" style="background:#7c9ab8;"></span>No Data</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ── RIGHT AREA ──────────────────────────────────────────────────── -->
+  <div id="right">
+
+    <!-- PIVOT TABLE (top half) -->
+    <div id="pivot-section">
+      <div class="panel-title" style="font-size:15px;flex-shrink:0;margin-bottom:8px;">
+        DQS Weekly Summary
+        <span class="muted" style="font-size:12px;font-weight:400;margin-left:8px;" id="piv-subtitle">— select a sensor to highlight its row</span>
+      </div>
+      <div id="pivot-wrap">
+        <table id="piv">
+          <thead id="piv-head"></thead>
+          <tbody id="piv-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- BOTTOM: sensor chart + metric cards -->
+    <div id="bottom">
+
+      <div id="chart-section">
+        <div class="chart-hd">
+          <span class="panel-title" style="font-size:15px;margin:0;">Sensor Readings</span>
+          <span class="muted" style="font-size:12px;" id="chart-site">— select a sensor</span>
+        </div>
+        <div class="chart-legend-row">
+          <span><span class="cl-swatch" style="background:#127CD0;"></span>Level (in)</span>
+          <span><span class="cl-swatch" style="background:rgba(230,165,46,0.7);"></span>Manhole depth</span>
+        </div>
+        <div id="chart-wrap">
+          <div id="chart-empty">Select a sensor to view readings</div>
+          <canvas id="sensor-canvas" style="display:none;"></canvas>
+        </div>
+      </div>
+
+      <div id="metric-cards">
+        <div class="mc">
+          <div class="mc-label">Completeness</div>
+          <div class="mc-val" id="mc-comp" style="color:#3ec7c2;">—</div>
+          <div class="mc-sub">% of expected data received</div>
+        </div>
+        <div class="mc">
+          <div class="mc-label">Downtime</div>
+          <div class="mc-val" id="mc-down" style="color:#e6a52e;">—</div>
+          <div class="mc-sub">% of data missing</div>
+        </div>
+        <div class="mc">
+          <div class="mc-label">Spikes</div>
+          <div class="mc-val" id="mc-spike" style="color:#d46b2d;">—</div>
+          <div class="mc-sub">% flagged abnormal</div>
+        </div>
+        <div class="mc">
+          <div class="mc-label">Flatline</div>
+          <div class="mc-val" id="mc-flat" style="color:#cf4336;">—</div>
+          <div class="mc-sub">% stuck ≥ 6 h</div>
+        </div>
+      </div>
+
+    </div><!-- /bottom -->
+  </div><!-- /right -->
+</div><!-- /app -->
+</div><!-- /pane-detail -->
+
+<!-- ══ WEEKLY TREND PANE ════════════════════════════════════════════════ -->
+<div class="tab-pane" id="pane-weekly">
+  <div class="trend-topbar">
+    <div>
+      <div class="trend-title">Week Level Trend</div>
+      <div class="trend-sub">Count of sensors by DQS class per week</div>
+    </div>
+    <div class="topbar-actions">
+      <span class="version-pill" id="wt-refresh" style="font-size:13px;height:34px;">—</span>
+      <span class="version-pill" style="background:rgba(62,199,194,0.14);border-color:rgba(62,199,194,0.3);height:34px;font-size:13px;">
+        <span class="pill-dot"></span><span id="wt-count">—</span>&nbsp;sensors
+      </span>
+    </div>
+  </div>
+  <div class="trend-chart-area">
+    <canvas id="weekly-canvas"></canvas>
+  </div>
+</div>
+
+<!-- ══ MONTHLY TREND PANE ═══════════════════════════════════════════════ -->
+<div class="tab-pane" id="pane-monthly">
+  <div class="trend-topbar">
+    <div>
+      <div class="trend-title">Monthly Level Trend</div>
+      <div class="trend-sub">Count of sensors by DQS class per month</div>
+    </div>
+    <div class="topbar-actions">
+      <span class="version-pill" id="mt-refresh" style="font-size:13px;height:34px;">—</span>
+      <span class="version-pill" style="background:rgba(62,199,194,0.14);border-color:rgba(62,199,194,0.3);height:34px;font-size:13px;">
+        <span class="pill-dot"></span><span id="mt-count">—</span>&nbsp;sensors
+      </span>
+    </div>
+  </div>
+  <div class="trend-chart-area">
+    <canvas id="monthly-canvas"></canvas>
+  </div>
+</div>
+
+<!-- ══ JS ═════════════════════════════════════════════════════════════ -->
+<script>
+'use strict';
+
+/* ── constants ─────────────────────────────────────────────────────── */
+const CLS_COLOR = { Good:'#38bea4', Moderate:'#e2aa30', Critical:'#db4b3d', No_Data:'#7c9ab8' };
+const PIV_CLS   = { Good:'piv-good', Moderate:'piv-mod', Critical:'piv-crit', No_Data:'piv-nd' };
+const PIVOT_WEEKS = window.PIVOT_WEEKS || window.WEEKS;
+
+/* abbreviate week key: YR25W52 → 25W52 */
+function abbr(wk) { return wk.replace('YR',''); }
+
+/* ── state ─────────────────────────────────────────────────────────── */
+const S = {
+  svc:      '',
+  basin:    '',
+  site:     '',
+  week:     window.CURRENT_WEEK,
+  classes:  new Set(['Good','Moderate','Critical','No_Data']),
+  selSite:  null,
+};
+
+/* fast lookup */
+const BY_SITE = Object.fromEntries(window.DQS_ROWS.map(r => [r.site_name, r]));
+
+/* ── map ────────────────────────────────────────────────────────────── */
+let map, markers = {}, chart;
+
+function initMap() {
+  map = L.map('leaflet-map', { zoomControl: true, attributionControl: true })
+          .setView([29.76, -95.37], 11);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors', maxZoom: 19,
+  }).addTo(map);
+}
+
+function refreshMarkers(rows) {
+  Object.values(markers).forEach(m => m.remove());
+  markers = {};
+  for (const r of rows) {
+    if (r.lat == null) continue;
+    const wd  = r.weeks[S.week] || {};
+    const cls = wd.class || r.current_class || 'No_Data';
+    const dqs = wd.dqs  != null ? wd.dqs  : r.current_dqs;
+    const sel = S.selSite === r.site_name;
+    const col = CLS_COLOR[cls] || '#7c9ab8';
+    const m = L.circleMarker([r.lat, r.lon], {
+      radius: sel ? 11 : 7, fillColor: col,
+      color: sel ? '#fff' : col, weight: sel ? 2.5 : 1,
+      fillOpacity: sel ? 1 : 0.82,
+    });
+    const dqsTxt = dqs != null ? `<br>DQS <b>${dqs.toFixed(1)}</b>` : '';
+    m.bindPopup(
+      `<b style="color:#eff5fb">${r.site_name}</b><br><span style="color:${col}">${cls.replace('_',' ')}</span>${dqsTxt}`
+    );
+    m.on('click', () => selectSite(r.site_name));
+    m.addTo(map);
+    markers[r.site_name] = m;
+  }
+}
+
+/* ── pivot table ────────────────────────────────────────────────────── */
+function buildPivotHead() {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<th class="piv-site">Sensor</th>` +
+    PIVOT_WEEKS.map(wk =>
+      `<th data-wk="${wk}" style="${wk===S.week?'color:#5da8ff;':''}">${abbr(wk)}</th>`
+    ).join('');
+  document.getElementById('piv-head').innerHTML = '';
+  document.getElementById('piv-head').appendChild(tr);
+}
+
+function buildPivotBody(rows) {
+  const frag = document.createDocumentFragment();
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    if (S.selSite === r.site_name) tr.classList.add('sel');
+
+    let cells = `<td class="piv-site">${r.site_name}</td>`;
+    for (const wk of PIVOT_WEEKS) {
+      const wd  = r.weeks[wk] || {};
+      const cls = wd.class || 'No_Data';
+      const dqs = wd.dqs  != null ? wd.dqs.toFixed(1) : '—';
+      const cur = wk === S.week ? ' piv-cur' : '';
+      cells += `<td class="${PIV_CLS[cls]}${cur}" title="${r.site_name} ${wk}: ${dqs}">${dqs}</td>`;
+    }
+    tr.innerHTML = cells;
+    tr.addEventListener('click', () => selectSite(r.site_name));
+    frag.appendChild(tr);
+  }
+  const tbody = document.getElementById('piv-body');
+  tbody.innerHTML = '';
+  tbody.appendChild(frag);
+}
+
+/* ── KPIs ────────────────────────────────────────────────────────────── */
+function refreshKPIs(rows) {
+  const c = { Good:0, Moderate:0, Critical:0, No_Data:0 };
+  const unfiltered = !S.svc && !S.basin && !S.site;
+  if (unfiltered && window.WEEK_CLASS_COUNTS && window.WEEK_CLASS_COUNTS[S.week]) {
+    Object.assign(c, window.WEEK_CLASS_COUNTS[S.week]);
+  } else {
+    for (const r of rows) {
+      const cls = (r.weeks[S.week]||{}).class || r.current_class || 'No_Data';
+      if (c[cls] !== undefined) c[cls]++; else c.No_Data++;
+    }
+  }
+  document.getElementById('kpi-good').textContent   = c.Good;
+  document.getElementById('kpi-mod').textContent    = c.Moderate;
+  document.getElementById('kpi-crit').textContent   = c.Critical;
+  document.getElementById('kpi-nodata').textContent = c.No_Data;
+  document.getElementById('lf-week-label').textContent = S.week;
+}
+
+/* ── metric cards ────────────────────────────────────────────────────── */
+function refreshMetricCards(siteName) {
+  const fmt = v => v != null ? v.toFixed(1) + '%' : '—';
+  if (!siteName) {
+    const unfiltered = !S.svc && !S.basin && !S.site;
+    const weeklyAvg = unfiltered && window.WEEK_METRIC_AVERAGES && window.WEEK_METRIC_AVERAGES[S.week];
+    if (weeklyAvg) {
+      document.getElementById('mc-comp').textContent  = fmt(weeklyAvg.completeness);
+      document.getElementById('mc-down').textContent  = fmt(weeklyAvg.downtime);
+      document.getElementById('mc-spike').textContent = fmt(weeklyAvg.spike);
+      document.getElementById('mc-flat').textContent  = fmt(weeklyAvg.flatline);
+      return;
+    }
+    const rows = currentRows();
+    const vals = rows
+      .map(r => (r && r.weeks[S.week]) || null)
+      .filter(Boolean);
+    const avg = key => {
+      const nums = vals.map(v => v[key]).filter(v => v != null && Number.isFinite(v));
+      return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : null;
+    };
+    document.getElementById('mc-comp').textContent  = fmt(avg('completeness'));
+    document.getElementById('mc-down').textContent  = fmt(avg('downtime'));
+    document.getElementById('mc-spike').textContent = fmt(avg('spike'));
+    document.getElementById('mc-flat').textContent  = fmt(avg('flatline'));
+    return;
+  }
+  const r  = BY_SITE[siteName];
+  const wd = (r && r.weeks[S.week]) || {};
+  document.getElementById('mc-comp').textContent  = fmt(wd.completeness ?? (r && r.current.completeness));
+  document.getElementById('mc-down').textContent  = fmt(wd.downtime     ?? (r && r.current.downtime));
+  document.getElementById('mc-spike').textContent = fmt(wd.spike        ?? (r && r.current.spike));
+  document.getElementById('mc-flat').textContent  = fmt(wd.flatline     ?? (r && r.current.flatline));
+}
+
+/* ── sensor chart ────────────────────────────────────────────────────── */
+function renderChart(siteName, rows) {
+  const canvas = document.getElementById('sensor-canvas');
+  const empty  = document.getElementById('chart-empty');
+
+  if (chart) { chart.destroy(); chart = null; }
+
+  let data, depth = null, chartLabel, yLabel;
+
+  if (siteName) {
+    /* ── single site ── */
+    const readings = window.SENSOR_READINGS[siteName] || [];
+    if (!readings.length) {
+      _showEmpty('No sensor readings for ' + siteName); return;
+    }
+    data       = readings.map(([ts, v]) => ({ x: ts, y: v }));
+    depth      = BY_SITE[siteName]?.manhole_depth ?? null;
+    chartLabel = siteName;
+    yLabel     = 'Level (in)';
+    document.getElementById('chart-site').textContent = '— ' + siteName;
+  } else {
+    /* ── aggregate all filtered rows ── */
+    const activeRows = rows || currentRows();
+    if (!activeRows.length) { _showEmpty('No sensors match current filters'); return; }
+
+    /* average levels by timestamp bucket across all visible sensors, matching Power BI */
+    const buckets = new Map();
+    for (const r of activeRows) {
+      for (const [ts, v] of (window.SENSOR_READINGS[r.site_name] || [])) {
+        const b = buckets.get(ts) || { sum: 0, count: 0 };
+        b.sum += v;
+        b.count++;
+        buckets.set(ts, b);
+      }
+    }
+    if (!buckets.size) { _showEmpty('No sensor readings available'); return; }
+
+    data       = Array.from(buckets)
+      .sort((a, b) => a[0] - b[0])
+      .map(([ts, v]) => ({ x: ts, y: v.sum / v.count }));
+    depth      = Math.max(...activeRows.map(r => r.manhole_depth).filter(v => v != null && Number.isFinite(v)));
+    if (!Number.isFinite(depth)) depth = null;
+    chartLabel = `Average — ${activeRows.length} sensor${activeRows.length !== 1 ? 's' : ''}`;
+    yLabel     = 'Average Level (in)';
+    document.getElementById('chart-site').textContent = `— ${activeRows.length} sensors`;
+  }
+
+  canvas.style.display = 'flex'; empty.style.display = 'none';
+
+  const datasets = [{
+    label: yLabel,
+    data, borderColor: '#127CD0', backgroundColor: 'rgba(18,124,208,0.1)',
+    borderWidth: 1.5, pointRadius: 0, fill: true, tension: 0.3, order: 1,
+  }];
+
+  if (depth != null) datasets.push({
+    label: 'Manhole Depth',
+    data: [{ x: data[0].x, y: depth }, { x: data[data.length - 1].x, y: depth }],
+    borderColor: 'rgba(230,165,46,0.7)', borderWidth: 1.5,
+    borderDash: [6, 4], pointRadius: 0, fill: false, order: 2,
+  });
+
+  requestAnimationFrame(() => {
+    chart = new Chart(canvas.getContext('2d'), {
+      type: 'line', data: { datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        scales: {
+          x: {
+            type: 'linear', min: data[0].x, max: data[data.length - 1].x,
+            ticks: { color: 'rgba(180,192,208,0.8)', maxTicksLimit: 8,
+              callback: v => new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) },
+            grid: { color: 'rgba(113,143,184,0.07)' },
+          },
+          y: {
+            beginAtZero: true,
+            suggestedMax: depth ? depth * 1.08 : undefined,
+            ticks: { color: 'rgba(180,192,208,0.8)', callback: v => v + ' in' },
+            grid: { color: 'rgba(113,143,184,0.07)' },
+          },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            mode: 'index', intersect: false,
+            backgroundColor: 'rgba(16,32,50,0.92)',
+            borderColor: 'rgba(113,143,184,0.3)', borderWidth: 1,
+            callbacks: {
+              title: items => new Date(items[0].parsed.x).toLocaleString('en-US',
+                { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+              label: item => ` ${item.dataset.label}: ${item.parsed.y.toFixed(2)} in`,
+            },
+          },
+        },
+      },
+    });
+  });
+
+  function _showEmpty(msg) {
+    canvas.style.display = 'none'; empty.style.display = 'flex';
+    empty.textContent = msg;
+  }
+}
+
+/* ── site selection ──────────────────────────────────────────────────── */
+function selectSite(name) {
+  S.selSite = name;
+
+  /* highlight pivot row */
+  document.querySelectorAll('#piv-body tr').forEach(tr => {
+    const isSel = tr.querySelector('td.piv-site')?.textContent === name;
+    tr.classList.toggle('sel', isSel);
+    if (isSel) tr.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+
+  /* pan map */
+  const r = BY_SITE[name];
+  if (r?.lat != null) map.setView([r.lat, r.lon], Math.max(map.getZoom(), 13), { animate: true });
+
+  /* refresh map markers (selected gets ring) */
+  refreshMarkers(currentRows());
+
+  /* update metric cards + chart */
+  refreshMetricCards(name);
+  renderChart(name);
+
+  /* update subtitle */
+  if (r) {
+    const wd  = r.weeks[S.week] || {};
+    const cls = wd.class || r.current_class || 'No_Data';
+    const dqs = wd.dqs != null ? wd.dqs.toFixed(1) : '—';
+    document.getElementById('piv-subtitle').textContent =
+      `${name} · ${cls.replace('_',' ')} · DQS ${dqs} (${S.week})`;
+  }
+}
+
+/* ── filter helpers ──────────────────────────────────────────────────── */
+function currentRows() {
+  return window.DQS_ROWS.filter(r => {
+    if (S.svc   && r.service_area !== S.svc)   return false;
+    if (S.basin && r.meter_basin  !== S.basin)  return false;
+    if (S.site  && r.site_name    !== S.site)   return false;
+    const cls = (r.weeks[S.week]||{}).class || r.current_class || 'No_Data';
+    return S.classes.has(cls);
+  });
+}
+
+function applyFilters() {
+  const rows = currentRows();
+  refreshKPIs(rows);
+  buildPivotBody(rows);
+  refreshMarkers(rows);
+  document.getElementById('sensor-count').textContent = rows.length;
+  refreshMetricCards(S.selSite);
+  /* chart: single site if selected, otherwise aggregate all visible sensors */
+  renderChart(S.selSite, rows);
+}
+
+/* ── populate dropdowns ──────────────────────────────────────────────── */
+function populateFilters() {
+  /* week */
+  const wSel = document.getElementById('f-week');
+  [...window.WEEKS].reverse().forEach(wk => {
+    const o = document.createElement('option');
+    o.value = wk; o.textContent = wk;
+    if (wk === window.CURRENT_WEEK) o.selected = true;
+    wSel.appendChild(o);
+  });
+
+  /* service areas */
+  const svSel = document.getElementById('f-svc');
+  window.SERVICE_AREAS.forEach(v => {
+    const o = document.createElement('option'); o.value = v; o.textContent = v; svSel.appendChild(o);
+  });
+
+  /* basins */
+  const bSel = document.getElementById('f-basin');
+  window.METER_BASINS.forEach(v => {
+    const o = document.createElement('option'); o.value = v; o.textContent = v; bSel.appendChild(o);
+  });
+
+  /* site names (filtered later by svc/basin) */
+  refreshSiteDropdown();
+}
+
+function refreshSiteDropdown() {
+  const sSel = document.getElementById('f-site');
+  const prev = sSel.value;
+  sSel.innerHTML = '<option value="">All Sites</option>';
+  window.DQS_ROWS
+    .filter(r => (!S.svc || r.service_area === S.svc) && (!S.basin || r.meter_basin === S.basin))
+    .map(r => r.site_name).sort()
+    .forEach(v => { const o = document.createElement('option'); o.value=v; o.textContent=v; sSel.appendChild(o); });
+  sSel.value = prev;
+}
+
+/* ── event wiring ────────────────────────────────────────────────────── */
+document.getElementById('f-svc').addEventListener('change', e => {
+  S.svc = e.target.value; refreshSiteDropdown(); applyFilters();
+});
+document.getElementById('f-basin').addEventListener('change', e => {
+  S.basin = e.target.value; refreshSiteDropdown(); applyFilters();
+});
+document.getElementById('f-site').addEventListener('change', e => {
+  S.site = e.target.value; applyFilters();
+  if (S.site) selectSite(S.site);
+});
+document.getElementById('f-week').addEventListener('change', e => {
+  S.week = e.target.value;
+  /* update current-week highlight in header */
+  document.querySelectorAll('#piv-head th[data-wk]').forEach(th => {
+    th.style.color = th.dataset.wk === S.week ? '#5da8ff' : '';
+  });
+  /* re-tint piv-cur cells */
+  document.querySelectorAll('#piv-body td.piv-cur').forEach(td => td.classList.remove('piv-cur'));
+  const colIdx = PIVOT_WEEKS.indexOf(S.week);
+  if (colIdx >= 0) {
+    document.querySelectorAll(`#piv-body tr`).forEach(tr => {
+      const td = tr.querySelectorAll('td')[colIdx + 1]; // +1 for site col
+      if (td) td.classList.add('piv-cur');
+    });
+  }
+  applyFilters();
+  if (S.selSite) refreshMetricCards(S.selSite);
+});
+
+document.querySelectorAll('.cls-chip').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const cls = btn.dataset.cls;
+    if (S.classes.has(cls)) { S.classes.delete(cls); btn.classList.remove('on'); }
+    else                    { S.classes.add(cls);    btn.classList.add('on');    }
+    applyFilters();
+  });
+});
+
+document.getElementById('reset-btn').addEventListener('click', () => {
+  S.svc = ''; S.basin = ''; S.site = ''; S.week = window.CURRENT_WEEK;
+  S.classes = new Set(['Good','Moderate','Critical','No_Data']); S.selSite = null;
+  document.getElementById('f-svc').value   = '';
+  document.getElementById('f-basin').value = '';
+  document.getElementById('f-site').value  = '';
+  document.getElementById('f-week').value  = window.CURRENT_WEEK;
+  document.querySelectorAll('.cls-chip').forEach(b => b.classList.add('on'));
+  refreshSiteDropdown(); buildPivotHead(); applyFilters();
+  refreshMetricCards(null); renderChart(null);
+  document.getElementById('piv-subtitle').textContent = '— select a sensor to highlight its row';
+});
+
+/* ── boot ────────────────────────────────────────────────────────────── */
+(function init() {
+  document.getElementById('topbar-sub').textContent =
+    `Houston Wastewater · SmartCover Sensors · Last refresh: ${window.LAST_REFRESH}`;
+  document.getElementById('week-pill').textContent  = 'Current week: ' + window.CURRENT_WEEK;
+
+  populateFilters();
+  initMap();
+  buildPivotHead();
+  applyFilters();   /* renders aggregate chart of all sensors on load */
+
+  /* ── tab switching ── */
+  document.querySelectorAll('.subtab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.subtab').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('pane-' + btn.dataset.tab).classList.add('active');
+      if (btn.dataset.tab === 'detail')  { setTimeout(() => map && map.invalidateSize(), 50); }
+      if (btn.dataset.tab === 'weekly')  { buildWeeklyChart();  }
+      if (btn.dataset.tab === 'monthly') { buildMonthlyChart(); }
+    });
+  });
+})();
+
+/* ══════════════════════════════════════════════════════════════════════
+   TREND CHART HELPERS
+══════════════════════════════════════════════════════════════════════ */
+
+const TREND_CLASSES = ['Good', 'Moderate', 'Critical', 'No_Data'];
+const TREND_LABELS  = {
+  Good:     'Good (≥90)',
+  Moderate: 'Moderate (75–90)',
+  Critical: 'Critical (1–75)',
+  No_Data:  'No Data (0)',
+};
+const TREND_COLORS  = {
+  Good:     '#38bea4',
+  Moderate: '#e2aa30',
+  Critical: '#db4b3d',
+  No_Data:  '#7c9ab8',
+};
+
+/* shared Chart.js options for both trend charts */
+function trendChartOptions(xLabels) {
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    scales: {
+      x: {
+        ticks: { color: 'rgba(180,192,208,0.85)', font: { size: 12 }, maxRotation: 45 },
+        grid:  { color: 'rgba(113,143,184,0.07)' },
+      },
+      y: {
+        beginAtZero: true,
+        ticks: { color: 'rgba(180,192,208,0.85)', font: { size: 12 }, precision: 0 },
+        grid:  { color: 'rgba(113,143,184,0.1)' },
+        title: { display: true, text: 'Number of Sensors', color: 'rgba(180,192,208,0.7)', font: { size: 12 } },
+      },
+    },
+    plugins: {
+      legend: {
+        position: 'top',
+        labels: { color: 'rgba(200,215,230,0.9)', font: { size: 13 }, padding: 18,
+                  boxWidth: 14, boxHeight: 14, borderRadius: 4 },
+      },
+      tooltip: {
+        backgroundColor: 'rgba(16,32,50,0.92)',
+        borderColor: 'rgba(113,143,184,0.3)', borderWidth: 1,
+        callbacks: {
+          label: item => ` ${item.dataset.label}: ${item.parsed.y}`,
+        },
+      },
+      datalabels: {
+        anchor: 'end',
+        align: 'end',
+        offset: 1,
+        color: 'rgba(230,240,250,0.9)',
+        font: { size: 11, weight: '700' },
+        formatter: v => v > 0 ? v : '',
+        clamp: true,
+      },
+    },
+  };
+}
+
+/* count source rows per week per DQS score class, matching Power BI trend visuals */
+function computeWeeklyCounts(weeks = window.WEEKS) {
+  const result = {};
+  const sourceCounts = window.TREND_WEEK_COUNTS || {};
+  for (const wk of weeks) {
+    if (sourceCounts[wk]) {
+      result[wk] = sourceCounts[wk];
+    } else {
+      const c = { Good: 0, Moderate: 0, Critical: 0, No_Data: 0 };
+      for (const row of window.DQS_ROWS) {
+        const wd = row.weeks[wk];
+        if (!wd) continue;
+        const score = wd.dqs;
+        const cls =
+          score == null || score <= 0 ? 'No_Data' :
+          score >= 90 ? 'Good' :
+          score >= 75 ? 'Moderate' : 'Critical';
+        c[cls]++;
+      }
+      result[wk] = c;
+    }
+  }
+  return result;
+}
+
+/* convert YR26W03 → approximate calendar date (start of that ISO week) */
+function weekKeyToDate(wk) {
+  const m = wk.match(/YR(\d+)W(\d+)/);
+  if (!m) return null;
+  const year = 2000 + parseInt(m[1]);
+  const week = parseInt(m[2]);
+  /* Jan 4 is always in ISO week 1 */
+  const jan4    = new Date(year, 0, 4);
+  const monday1 = new Date(jan4);
+  monday1.setDate(jan4.getDate() - ((jan4.getDay() + 6) % 7));
+  const d = new Date(monday1);
+  d.setDate(monday1.getDate() + (week - 1) * 7);
+  return d;
+}
+
+/* ── Week Level Trend ────────────────────────────────────────────────── */
+let weeklyChart = null;
+function buildWeeklyChart() {
+  if (weeklyChart) return;   /* already built */
+
+  document.getElementById('wt-refresh').textContent = 'Last refresh: ' + window.LAST_REFRESH;
+  document.getElementById('wt-count').textContent   = window.TREND_SENSOR_COUNT || window.DQS_ROWS.length;
+
+  const trendWeeks = window.TREND_WEEKS || window.WEEKS.filter(wk => wk.includes('YR25') || wk.includes('YR26'));
+  const weeklyCounts = computeWeeklyCounts(trendWeeks);
+  const xLabels  = trendWeeks.map(wk => wk.replace('YR', ''));
+
+  const datasets = TREND_CLASSES.map(cls => ({
+    label:           TREND_LABELS[cls],
+    data:            trendWeeks.map(wk => weeklyCounts[wk][cls]),
+    backgroundColor: TREND_COLORS[cls],
+    borderRadius:    3,
+    borderSkipped:   false,
+  }));
+
+  requestAnimationFrame(() => {
+    weeklyChart = new Chart(
+      document.getElementById('weekly-canvas').getContext('2d'),
+      {
+        type: 'bar',
+        data: { labels: xLabels, datasets },
+        options: trendChartOptions(xLabels),
+        plugins: [ChartDataLabels],
+      }
+    );
+  });
+}
+
+/* ── Monthly Level Trend ─────────────────────────────────────────────── */
+let monthlyChart = null;
+function buildMonthlyChart() {
+  if (monthlyChart) return;   /* already built */
+
+  document.getElementById('mt-refresh').textContent = 'Last refresh: ' + window.LAST_REFRESH;
+  document.getElementById('mt-count').textContent   = window.TREND_SENSOR_COUNT || window.DQS_ROWS.length;
+
+  /* group weeks into months — track sum + count to compute average */
+  const weeklyCounts  = computeWeeklyCounts();
+  const monthOrder    = [];
+  const monthSums     = {};   /* { "Jan 2026": { Good:sum, ... } } */
+  const monthWeekCnt  = {};   /* { "Jan 2026": n } */
+
+  for (const wk of window.WEEKS) {
+    const d   = weekKeyToDate(wk);
+    const lbl = d ? d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : wk;
+    if (!monthSums[lbl]) {
+      monthSums[lbl]    = { Good: 0, Moderate: 0, Critical: 0, No_Data: 0 };
+      monthWeekCnt[lbl] = 0;
+      monthOrder.push(lbl);
+    }
+    monthWeekCnt[lbl]++;
+    for (const cls of TREND_CLASSES) {
+      monthSums[lbl][cls] += weeklyCounts[wk][cls];
+    }
+  }
+
+  const xLabels  = monthOrder;
+  const datasets = TREND_CLASSES.map(cls => ({
+    label:           TREND_LABELS[cls],
+    data:            monthOrder.map(mo => Math.round(monthSums[mo][cls] / monthWeekCnt[mo])),
+    backgroundColor: TREND_COLORS[cls],
+    borderRadius:    4,
+    borderSkipped:   false,
+  }));
+
+  requestAnimationFrame(() => {
+    monthlyChart = new Chart(
+      document.getElementById('monthly-canvas').getContext('2d'),
+      {
+        type: 'bar',
+        data: { labels: xLabels, datasets },
+        options: trendChartOptions(xLabels),
+        plugins: [ChartDataLabels],
+      }
+    );
+  });
+}
+</script>
+</body>
+</html>

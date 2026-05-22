@@ -1,0 +1,15 @@
+# Large data / Power BI source files
+Fleet Dashboard/
+pbi-source/
+**/pbi-source/
+**/*.SemanticModel/
+**/*.pbix
+
+# Claude Code internal files
+.claude/
+**/.claude/
+.agents/
+SKILL.md
+
+# Temp / scratch files
+check_components.py
