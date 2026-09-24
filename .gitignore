@@ -5,11 +5,17 @@ pbi-source/
 **/*.SemanticModel/
 **/*.pbix
 
+# Power BI report definition folders (contain embedded API tokens)
+**/*.Report/
+
 # Claude Code internal files
 .claude/
 **/.claude/
 .agents/
 SKILL.md
+
+# Deployment staging folder (populated by sync_dashboard.ps1, robocopy'd to E: drive)
+dashboard/
 
 # Temp / scratch files
 check_components.py

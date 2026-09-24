@@ -17,24 +17,17 @@
     <img class="hdr-logo" src="./logo.png" alt="City of Houston">
     <span>Level Sensor Data Quality Overview</span>
   </div>
-  <nav id="ov-vendor-nav">
-    <a href="./ADS/index.html" class="vendor-tile" style="--vc:#2563eb">
-      <span class="vt-name">ADS</span>
-      <span class="vt-count" id="vt-ct-ads">--</span>
-      <span class="vt-sub">sensors</span>
-    </a>
-    <a href="./SmartCover/index.html" class="vendor-tile" style="--vc:#7c3aed">
-      <span class="vt-name">SmartCover</span>
-      <span class="vt-count" id="vt-ct-sc">--</span>
-      <span class="vt-sub">sensors</span>
-    </a>
-    <a href="./USCubed/index.html" class="vendor-tile" style="--vc:#14b8a6">
-      <span class="vt-name">USCubed</span>
-      <span class="vt-count" id="vt-ct-us">--</span>
-      <span class="vt-sub">sensors</span>
-    </a>
-  </nav>
 </header>
+
+<!-- KPI BAR -->
+<div id="ov-kpi-bar"><div id="kpi-bar-inner"></div></div>
+
+<!-- VENDOR INFO POPUP -->
+<div id="kpi-popup-overlay" onclick="closeKpiPopup()">
+  <div class="kpi-popup-card" onclick="event.stopPropagation()">
+    <div id="kpi-popup-content"></div>
+  </div>
+</div>
 
 <!-- 3-COLUMN BODY -->
 <div id="ov-body">
@@ -81,23 +74,36 @@
     <div id="ov-map"></div>
     <div id="map-legend">
       <div class="leg-title">DQS Class</div>
-      <div class="leg-row"><span class="leg-dot" style="color:#41b9a8;background:#41b9a820"></span>Good</div>
-      <div class="leg-row"><span class="leg-dot" style="color:#e6a52e;background:#e6a52e20"></span>Moderate</div>
-      <div class="leg-row"><span class="leg-dot" style="color:#cf4336;background:#cf433620"></span>Critical</div>
-      <div class="leg-row"><span class="leg-dot" style="color:#7c9ab8;background:#7c9ab820"></span>No Data</div>
+      <div class="leg-row leg-interactive" data-leg-cls="Good"><span class="leg-dot" style="color:#41b9a8;background:#41b9a820"></span>Good</div>
+      <div class="leg-row leg-interactive" data-leg-cls="Moderate"><span class="leg-dot" style="color:#e6a52e;background:#e6a52e20"></span>Moderate</div>
+      <div class="leg-row leg-interactive" data-leg-cls="Critical"><span class="leg-dot" style="color:#cf4336;background:#cf433620"></span>Critical</div>
+      <div class="leg-row leg-interactive" data-leg-cls="No_Data"><span class="leg-dot" style="color:#7c9ab8;background:#7c9ab820"></span>No Data</div>
       <div class="leg-sep"></div>
       <div class="leg-title">Vendor</div>
-      <div class="leg-row"><span class="leg-dot" style="color:#2563eb;background:#2563eb20"></span>ADS</div>
-      <div class="leg-row"><span class="leg-dm" style="color:#7c3aed;background:#7c3aed20"></span>SmartCover</div>
-      <div class="leg-row"><span class="leg-sq" style="color:#14b8a6;background:#14b8a620"></span>USCubed</div>
+      <div class="leg-row leg-interactive" data-leg-vendor="ADS"><span class="leg-dot" style="color:#2563eb;background:#2563eb20"></span>ADS</div>
+      <div class="leg-row leg-interactive" data-leg-vendor="SmartCover"><span class="leg-dm" style="color:#7c3aed;background:#7c3aed20"></span>SmartCover</div>
+      <div class="leg-row leg-interactive" data-leg-vendor="USCubed"><span class="leg-sq" style="color:#14b8a6;background:#14b8a620"></span>USCubed</div>
     </div>
   </div>
 
   <!-- RIGHT PANEL -->
   <aside id="ov-detail">
-    <div id="detail-empty">
-      <div class="de-icon">&#128205;</div>
-      <p>Click a sensor on the map<br>to view details</p>
+    <div id="fleet-panel">
+      <div class="det-section">
+        <div class="det-section-title">90-Day Fleet Uptime Trend</div>
+        <div class="det-chart-wrap" style="height:150px">
+          <canvas id="fp-trend-canvas"></canvas>
+        </div>
+        <div class="det-no-data" id="fp-trend-empty" style="display:none">No trend data — run gen_fleet_data.py</div>
+      </div>
+      <div class="det-section">
+        <div class="det-section-title">Recent Alerts</div>
+        <div id="fp-alerts-list"></div>
+      </div>
+      <div class="det-section" style="border-bottom:none">
+        <div class="det-section-title">Fleet Summary</div>
+        <div id="fp-insight-grid" class="fp-insight-grid"></div>
+      </div>
     </div>
     <div id="detail-content">
 
@@ -144,7 +150,6 @@
 const VENDOR_COLOR = { ADS:'#2563eb', SmartCover:'#7c3aed', USCubed:'#14b8a6' };
 const CLS_COLOR    = { Good:'#41b9a8', Moderate:'#e6a52e', Critical:'#cf4336', No_Data:'#7c9ab8' };
 const VENDOR_SHAPE = { ADS:'ov-shape-circle', SmartCover:'ov-shape-diamond', USCubed:'ov-shape-square' };
-const VT_CT_IDS    = { ADS:'vt-ct-ads', SmartCover:'vt-ct-sc', USCubed:'vt-ct-us' };
 const LOC_LIST_CAP = 300;
 
 const F = {
@@ -154,12 +159,20 @@ const F = {
   locSearch:   '',
 };
 
-let map, markerLayerGroup;
+let map, markerLayerGroup, baseTileLayer;
 const markerMap    = new Map();
 let selectedSensor = null;
+
+const MAP_TILES = {
+  dark:      { url:'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',                                           attr:'&copy; OpenStreetMap &copy; CARTO',     sub:'abcd' },
+  street:    { url:'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',                                                      attr:'&copy; OpenStreetMap contributors',     sub:'abc'  },
+  satellite: { url:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',            attr:'Tiles &copy; Esri',                     sub:''     },
+};
+let _recentMarkerClick = false;
 let dqsTrendChart  = null;
 let compChart      = null;
 let sparkChart     = null;
+let fpTrendChart   = null;
 
 window.VENDORS = {};
 
@@ -186,18 +199,35 @@ function buildAllSensors() {
   }
 }
 
+function setMapTile(style) {
+  if (baseTileLayer) map.removeLayer(baseTileLayer);
+  const t = MAP_TILES[style] || MAP_TILES.dark;
+  baseTileLayer = L.tileLayer(t.url, { attribution:t.attr, subdomains:t.sub||'abc', maxZoom:19 }).addTo(map);
+  document.querySelectorAll('.map-tile-btn').forEach(btn =>
+    btn.classList.toggle('active', btn.dataset.style === style));
+}
+
 function initMap() {
   map = L.map('ov-map', { zoomControl:true, preferCanvas:true })
           .setView([29.76, -95.37], 10);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    maxZoom: 19,
-  }).addTo(map);
   markerLayerGroup = L.layerGroup().addTo(map);
+  setMapTile('street');
+}
+
+function addMapTileToggle() {
+  const ctrl = document.createElement('div');
+  ctrl.className = 'map-tile-ctrl';
+  ctrl.innerHTML =
+    '<button class="map-tile-btn" data-style="dark">Dark</button>' +
+    '<button class="map-tile-btn active" data-style="street">Street</button>' +
+    '<button class="map-tile-btn" data-style="satellite">Satellite</button>';
+  ctrl.querySelectorAll('.map-tile-btn').forEach(btn =>
+    btn.addEventListener('click', (e) => { e.stopPropagation(); setMapTile(btn.dataset.style); }));
+  document.getElementById('ov-map').appendChild(ctrl);
 }
 
 function makeIcon(sensor, selected) {
-  const sz     = selected ? 14 : 9;
+  const sz     = selected ? 26 : 20;
   const border = CLS_COLOR[sensor._cls] || '#7c9ab8';
   const fill   = VENDOR_COLOR[sensor.vendor];
   const shape  = VENDOR_SHAPE[sensor.vendor];
@@ -236,6 +266,8 @@ function renderAllMarkers() {
     marker.bindPopup(makePopupHtml(s), { maxWidth:220 });
     marker.on('click', () => {
       if (!F.vendors.has(s.vendor) || !F.classes.has(s._cls)) return;
+      _recentMarkerClick = true;
+      setTimeout(() => { _recentMarkerClick = false; }, 200);
       selectSensor(s);
     });
     marker.addTo(markerLayerGroup);
@@ -254,10 +286,21 @@ function getVisibleSensors() {
   });
 }
 
+function clearSelection() {
+  if (!selectedSensor) return;
+  const prev = markerMap.get(selectedSensor.vendor+':'+selectedSensor.site_name);
+  if (prev) prev.setIcon(makeIcon(selectedSensor, false));
+  selectedSensor = null;
+  document.getElementById('fleet-panel').style.display    = 'flex';
+  document.getElementById('detail-content').style.display = 'none';
+}
+
 function applyFilters() {
   const visible    = getVisibleSensors();
   const visibleSet = new Set(visible.map(s => s.vendor+':'+s.site_name));
   for (const [key,m] of markerMap) m.setOpacity(visibleSet.has(key) ? 1 : 0);
+  if (selectedSensor && !visibleSet.has(selectedSensor.vendor+':'+selectedSensor.site_name))
+    clearSelection();
   const counts = { Good:0, Moderate:0, Critical:0, No_Data:0 };
   for (const s of visible) counts[s._cls]=(counts[s._cls]||0)+1;
   document.getElementById('ct-good').textContent  = counts.Good;
@@ -268,10 +311,6 @@ function applyFilters() {
 }
 
 function populateSidebar() {
-  for (const vendor of ['ADS','SmartCover','USCubed']) {
-    document.getElementById(VT_CT_IDS[vendor]).textContent =
-      window.VENDORS[vendor].DQS_ROWS.length;
-  }
   const areas = new Set();
   for (const vendor of ['ADS','SmartCover','USCubed'])
     for (const a of (window.VENDORS[vendor].SERVICE_AREAS||[])) if(a) areas.add(a);
@@ -303,7 +342,11 @@ function renderLocationList(sensors) {
     row.addEventListener('click', () => {
       if (s.lat!=null&&s.lon!=null)
         map.setView([s.lat,s.lon], Math.max(map.getZoom(),14), {animate:true});
+      _recentMarkerClick = true;
+      setTimeout(() => { _recentMarkerClick = false; }, 200);
       selectSensor(s);
+      const m = markerMap.get(s.vendor+':'+s.site_name);
+      if (m) m.openPopup();
     });
     frag.appendChild(row);
   }
@@ -324,10 +367,7 @@ function syncLocationList(s) {
 }
 
 function selectSensor(s) {
-  if (selectedSensor) {
-    const prev = markerMap.get(selectedSensor.vendor+':'+selectedSensor.site_name);
-    if (prev) prev.setIcon(makeIcon(selectedSensor, false));
-  }
+  clearSelection();
   selectedSensor = s;
   const m = markerMap.get(s.vendor+':'+s.site_name);
   if (m) {
@@ -335,7 +375,7 @@ function selectSensor(s) {
     if (s.lat!=null&&s.lon!=null)
       map.setView([s.lat,s.lon], Math.max(map.getZoom(),13), {animate:true});
   }
-  document.getElementById('detail-empty').style.display   = 'none';
+  document.getElementById('fleet-panel').style.display    = 'none';
   document.getElementById('detail-content').style.display = 'flex';
   renderDetailHeader(s);
   renderDqsTrendChart(s);
@@ -502,20 +542,41 @@ function renderDetailStats(s) {
     + '<span class="stat-val">' + esc(s.meter_basin||'--') + '</span></div>';
 }
 
+function syncFilterVisuals() {
+  document.querySelectorAll('.cls-chip').forEach(btn =>
+    btn.classList.toggle('on', F.classes.has(btn.dataset.cls)));
+  document.querySelectorAll('.vnd-toggle').forEach(btn =>
+    btn.classList.toggle('on', F.vendors.has(btn.dataset.vendor)));
+  document.querySelectorAll('[data-leg-cls]').forEach(row =>
+    row.classList.toggle('leg-row-off', !F.classes.has(row.dataset.legCls)));
+  document.querySelectorAll('[data-leg-vendor]').forEach(row =>
+    row.classList.toggle('leg-row-off', !F.vendors.has(row.dataset.legVendor)));
+}
+
 function wireEvents() {
   document.querySelectorAll('.cls-chip').forEach(btn =>
     btn.addEventListener('click', () => {
       const c = btn.dataset.cls;
-      F.classes.has(c) ? (F.classes.delete(c),btn.classList.remove('on'))
-                       : (F.classes.add(c),   btn.classList.add('on'));
-      applyFilters();
+      F.classes.has(c) ? F.classes.delete(c) : F.classes.add(c);
+      applyFilters(); syncFilterVisuals();
     }));
   document.querySelectorAll('.vnd-toggle').forEach(btn =>
     btn.addEventListener('click', () => {
       const v = btn.dataset.vendor;
-      F.vendors.has(v) ? (F.vendors.delete(v),btn.classList.remove('on'))
-                       : (F.vendors.add(v),   btn.classList.add('on'));
-      applyFilters();
+      F.vendors.has(v) ? F.vendors.delete(v) : F.vendors.add(v);
+      applyFilters(); syncFilterVisuals();
+    }));
+  document.querySelectorAll('[data-leg-cls]').forEach(row =>
+    row.addEventListener('click', () => {
+      const c = row.dataset.legCls;
+      F.classes.has(c) ? F.classes.delete(c) : F.classes.add(c);
+      applyFilters(); syncFilterVisuals();
+    }));
+  document.querySelectorAll('[data-leg-vendor]').forEach(row =>
+    row.addEventListener('click', () => {
+      const v = row.dataset.legVendor;
+      F.vendors.has(v) ? F.vendors.delete(v) : F.vendors.add(v);
+      applyFilters(); syncFilterVisuals();
     }));
   document.getElementById('f-svc').addEventListener('change', e => {
     F.serviceArea = e.target.value; applyFilters();
@@ -524,6 +585,11 @@ function wireEvents() {
   document.getElementById('f-loc-search').addEventListener('input', e => {
     clearTimeout(debounce);
     debounce = setTimeout(() => { F.locSearch=e.target.value; applyFilters(); }, 120);
+  });
+  map.on('popupclose', () => {
+    if (_recentMarkerClick) return;
+    clearSelection();
+    map.setView([29.76, -95.37], 10, {animate:true});
   });
 }
 
@@ -539,11 +605,210 @@ function boot() {
   populateSidebar();
   renderAllMarkers();
   applyFilters();
+  renderKpiBar();
+  renderFleetPanel();
+  addMapTileToggle();
   map.invalidateSize();
+}
+
+// ── FLEET PANEL ────────────────────────────────────────────────────────────
+
+function showKpiVendorInfo(vendor, event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const fd = window.FLEET_DATA;
+  const v  = (fd.vendor_summary || []).find(x => x.vendor === vendor);
+  if (!v) return;
+  const vc  = VENDOR_COLOR[vendor] || '#5da8ff';
+  const up  = v.avg_uptime;
+  const upc = up >= 95 ? '#41b9a8' : up >= 80 ? '#e6a52e' : '#cf4336';
+  const HREFS = { ADS:'./ADS/index.html', SmartCover:'./SmartCover/index.html', USCubed:'./USCubed/index.html' };
+  document.getElementById('kpi-popup-content').innerHTML =
+    '<div class="kpi-popup-hdr">'
+    + '<div>'
+    + '<div style="font-size:10px;color:var(--muted);letter-spacing:.12em;text-transform:uppercase;margin-bottom:4px">Vendor Performance</div>'
+    + '<div style="font-size:24px;font-weight:900;color:' + vc + '">' + esc(vendor) + '</div>'
+    + '</div>'
+    + '<button class="kpi-popup-close" onclick="closeKpiPopup()">&#x2715;</button>'
+    + '</div>'
+    + '<div class="kpi-popup-row"><span class="kpi-popup-label">Avg Uptime (90d)</span>'
+    + '<span class="kpi-popup-val" style="color:' + upc + '">' + up.toFixed(1) + '%</span></div>'
+    + '<div class="kpi-popup-row"><span class="kpi-popup-label">Total Sensors</span>'
+    + '<span class="kpi-popup-val">' + v.total_deployed.toLocaleString() + '</span></div>'
+    + '<div class="kpi-popup-row"><span class="kpi-popup-label">Below 95% Uptime</span>'
+    + '<span class="kpi-popup-val" style="color:' + (v.below_95 > 0 ? '#cf4336' : '#41b9a8') + '">' + v.below_95 + '</span></div>'
+    + '<div class="kpi-popup-row"><span class="kpi-popup-label">Data as of</span>'
+    + '<span class="kpi-popup-val">' + esc(fd.anchor_date || '--') + '</span></div>'
+    + '<a href="' + (HREFS[vendor] || '#') + '" class="kpi-popup-link" style="background:' + vc + '">'
+    + 'Open ' + esc(vendor) + ' Dashboard &rarr;</a>';
+  document.getElementById('kpi-popup-overlay').style.display = 'flex';
+}
+
+function closeKpiPopup() {
+  document.getElementById('kpi-popup-overlay').style.display = 'none';
+}
+
+function renderFleetPanel() {
+  if (!window.FLEET_DATA) return;
+  renderFleetTrendChart();
+  renderFleetAlerts();
+  renderFleetInsightCards();
+}
+
+function renderKpiBar() {
+  const el = document.getElementById('kpi-bar-inner');
+  if (!window.FLEET_DATA) { el.innerHTML = ''; return; }
+  const fd = window.FLEET_DATA;
+  const vs = fd.vendor_summary || [];
+  const HREFS = { ADS:'./ADS/index.html', SmartCover:'./SmartCover/index.html', USCubed:'./USCubed/index.html' };
+
+  let html = '<div class="kbi-total-card">'
+    + '<div class="kbi-label">Fleet Sensors</div>'
+    + '<div class="kbi-num">' + (fd.total_sensors || 0).toLocaleString() + '</div>'
+    + '<div class="kbi-sub">sensors monitored</div>'
+    + '</div>';
+
+  vs.forEach(v => {
+    const vc  = VENDOR_COLOR[v.vendor] || '#5da8ff';
+    const up  = v.avg_uptime;
+    const upc = up >= 95 ? '#41b9a8' : up >= 80 ? '#e6a52e' : '#cf4336';
+    html += '<a href="' + (HREFS[v.vendor] || '#') + '" class="kbi-vendor-card" style="border-top:3px solid ' + vc + '">'
+      + '<div class="kvc-head">'
+      + '<span class="kvc-name" style="color:' + vc + '">' + esc(v.vendor) + '</span>'
+      + '<button class="kvc-info-btn" title="' + esc(v.vendor) + ' details"'
+      + ' onclick="showKpiVendorInfo(\'' + v.vendor + '\',event)">i</button>'
+      + '</div>'
+      + '<div class="kvc-uptime" style="color:' + upc + '">' + up.toFixed(1) + '%'
+      + '<span class="kvc-unit"> avg uptime (90d)</span></div>'
+      + '<div class="kvc-stats">'
+      + '<span class="kvc-stat-n">' + v.total_deployed.toLocaleString() + '</span>'
+      + '<span class="kvc-stat-l"> sensors</span>'
+      + (v.below_95 > 0
+          ? ' &nbsp;<span class="kvc-stat-n" style="color:#cf4336">' + v.below_95 + '</span><span class="kvc-stat-l"> below 95%</span>'
+          : '')
+      + '</div>'
+      + '</a>';
+  });
+
+  el.innerHTML = html;
+}
+
+function renderFleetTrendChart() {
+  if (fpTrendChart) { fpTrendChart.destroy(); fpTrendChart = null; }
+  const fd  = window.FLEET_DATA;
+  const t90 = fd.trend_90d || {};
+
+  const allDates = [...new Set(
+    ['ADS','SmartCover','USCubed'].flatMap(v => (t90[v] && t90[v].dates) || [])
+  )].sort();
+
+  const hasData = allDates.length > 0;
+  document.getElementById('fp-trend-canvas').style.display = hasData ? 'block' : 'none';
+  document.getElementById('fp-trend-empty').style.display  = hasData ? 'none'  : 'flex';
+  if (!hasData) return;
+
+  const datasets = ['ADS','SmartCover','USCubed'].map(v => {
+    const td      = t90[v] || {dates:[], uptime:[]};
+    const dateMap = Object.fromEntries(td.dates.map((d,i) => [d, td.uptime[i]]));
+    return {
+      label: v,
+      data:  allDates.map(d => dateMap[d] != null ? dateMap[d] : null),
+      borderColor: VENDOR_COLOR[v],
+      borderWidth: 2,
+      pointRadius: 0,
+      fill: false,
+      spanGaps: true,
+      tension: 0.2,
+    };
+  });
+
+  datasets.push({
+    label: '95% Target',
+    data:  allDates.map(() => 95),
+    borderColor: 'rgba(180,192,208,.35)',
+    borderWidth: 1,
+    borderDash: [5,4],
+    pointRadius: 0,
+    fill: false,
+  });
+
+  fpTrendChart = new Chart(resetCanvas('fp-trend-canvas').getContext('2d'), {
+    type: 'line',
+    data: {
+      labels: allDates.map(d => {
+        const dt = new Date(d + 'T00:00:00');
+        return dt.toLocaleDateString('en-US', {month:'short', day:'numeric'});
+      }),
+      datasets,
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      scales: {
+        x: { ticks:{color:'#b4c0d0', maxTicksLimit:6, font:{size:9}}, grid:{color:'rgba(113,143,184,.07)'} },
+        y: { min:0, max:100, ticks:{color:'#b4c0d0', font:{size:9}, maxTicksLimit:5, callback:v=>v+'%'}, grid:{color:'rgba(113,143,184,.07)'} },
+      },
+      plugins: {
+        legend: { display:true, labels:{color:'#b4c0d0', font:{size:9}, boxWidth:10, padding:6} },
+        tooltip: {
+          backgroundColor:'#0f1e30', titleColor:'#eff5fb', bodyColor:'#b4c0d0',
+          borderColor:'rgba(113,143,184,.3)', borderWidth:1,
+          callbacks: { label: ctx => ctx.dataset.label + ': ' + (ctx.raw != null ? ctx.raw.toFixed(1)+'%' : 'N/A') },
+        },
+      },
+    },
+  });
+}
+
+function renderFleetAlerts() {
+  const alerts = (window.FLEET_DATA.active_alerts || []).slice(0, 10);
+  const el     = document.getElementById('fp-alerts-list');
+  if (!alerts.length) {
+    el.innerHTML = '<div style="font-size:12px;color:var(--muted);opacity:.6;padding:4px 0">No recent alerts</div>';
+    return;
+  }
+  const sevStyle = {
+    'ACTION':   'color:#FFD0CB;background:rgba(207,67,54,.22);border:1px solid rgba(207,67,54,.46)',
+    'WATCH':    'color:#FFE2A6;background:rgba(230,165,46,.20);border:1px solid rgba(230,165,46,.42)',
+    'ADVISORY': 'color:#DCEBFF;background:rgba(93,168,255,.18);border:1px solid rgba(93,168,255,.38)',
+  };
+  el.innerHTML = alerts.map(a => {
+    const ss  = sevStyle[a.severity] || sevStyle['ADVISORY'];
+    const vc  = VENDOR_COLOR[a.vendor] || '#94a3b8';
+    return '<div class="fp-alert-row">'
+      + '<div class="fp-alert-info">'
+      + '<div class="fp-alert-id">' + esc(a.mh_id) + '</div>'
+      + '<div class="fp-alert-meta">' + a.trigger_time + ' &middot; <span style="color:' + vc + '">' + esc(a.vendor) + '</span></div>'
+      + '</div>'
+      + '<span class="fp-sev-badge" style="' + ss + '">' + esc(a.severity) + '</span>'
+      + '</div>';
+  }).join('');
+}
+
+function renderFleetInsightCards() {
+  const fd = window.FLEET_DATA;
+  const vs = fd.vendor_summary || [];
+  if (!vs.length) return;
+  const best  = vs.reduce((a,b) => a.avg_uptime > b.avg_uptime ? a : b);
+  const worst = vs.reduce((a,b) => a.avg_uptime < b.avg_uptime ? a : b);
+  const cards = [
+    { label:'Best Performer', value:best.vendor,  sub:best.avg_uptime.toFixed(1)+'% avg uptime (90d)',   color:'#41b9a8' },
+    { label:'Needs Attention', value:worst.vendor, sub:worst.below_95+' sensors below 95%',         color:'#e6a52e' },
+    { label:'Action Alerts',  value:fd.action_count, sub:'last 30 days',                            color:'#cf4336' },
+    { label:'Fleet Size',     value:(fd.total_sensors||0).toLocaleString(), sub:'sensors monitored', color:'#5da8ff' },
+  ];
+  document.getElementById('fp-insight-grid').innerHTML = cards.map(c =>
+    '<div class="fp-insight-card" style="border-left:3px solid ' + c.color + '">'
+    + '<div class="fp-insight-label">' + c.label + '</div>'
+    + '<div class="fp-insight-value">' + c.value + '</div>'
+    + '<div class="fp-insight-sub">' + c.sub + '</div>'
+    + '</div>'
+  ).join('');
 }
 </script>
 
 <!-- DATA: loaded sequentially; each captured before next overwrites globals -->
+<script src="fleet-data.js"></script>
+
 <script src="ADS/data.js"></script>
 <script>captureVendor('ADS');</script>
 

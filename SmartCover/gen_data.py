@@ -64,9 +64,13 @@ def safe_text(value):
     return "" if pd.isna(value) else str(value)
 
 
+EXCLUDE_SITE_IDS = {"33130"}  # MH_IB008237 (Temp Removal)
+
 print("Reading DQS CSVs...")
 dqs = pd.read_csv(DQS_PATH)
 detail = pd.read_csv(DETAIL_PATH)
+dqs    = dqs[~dqs["site_id"].astype(str).isin(EXCLUDE_SITE_IDS)]
+detail = detail[~detail["site_id"].astype(str).isin(EXCLUDE_SITE_IDS)]
 
 print("Reading SmartCover metadata parquet files...")
 meta_files = sorted(META_DIR.glob("*.parquet"))
@@ -75,36 +79,64 @@ meta = pd.concat([pd.read_parquet(path) for path in meta_files], ignore_index=Tr
 print("Reading Manholes lookup...")
 mh = pd.read_csv(
     MANHOLES_PATH,
-    usecols=["MH_NUMBER", "SERVICE_AR", "METERBASIN"],
+    usecols=["MH_NUMBER", "SERVICE_AR", "METERBASIN", "LONGITUDE", "LATITUDE"],
     low_memory=False,
 )
 mh["MH_NUMBER"] = mh["MH_NUMBER"].astype(str)
 mh_idx = (
-    mh[["MH_NUMBER", "SERVICE_AR", "METERBASIN"]]
+    mh[["MH_NUMBER", "SERVICE_AR", "METERBASIN", "LONGITUDE", "LATITUDE"]]
     .dropna(subset=["MH_NUMBER"])
     .drop_duplicates("MH_NUMBER")
     .set_index("MH_NUMBER")
 )
 
 print("Preparing week and site lookups...")
+# 21 sensors have DQS data but no site_name (all are LM_* level meters).
+# Use the description suffix from metadata (e.g. "LM_WD111051" → "WD111051") so they
+# appear with a meaningful label; fall back to str(site_id) if no description exists.
+_meta_desc = (
+    meta.dropna(subset=["description"])
+    .drop_duplicates("site_name")[["site_name", "description"]]
+    .assign(site_name=lambda df: df["site_name"].astype(str))
+    .set_index("site_name")["description"]
+)
+
+def _fill_site_name(sid):
+    sid_str = str(int(sid))
+    desc = _meta_desc.get(sid_str)
+    if desc and str(desc).startswith(("MH_", "LM_")):
+        return str(desc).split("_", 1)[1]
+    if desc and str(desc).strip():
+        return str(desc).strip()
+    return sid_str
+
+_mask = dqs["site_name"].isna() & dqs["site_id"].notna()
+dqs.loc[_mask, "site_name"] = dqs.loc[_mask, "site_id"].map(_fill_site_name)
 dqs["Class"] = dqs["Class"].map(clean_class)
 dqs["DQS_Score_Class"] = dqs["DQS"].map(dqs_score_class)
+_dmask = detail["site_name"].isna() & detail["site_id"].notna()
+detail.loc[_dmask, "site_name"] = detail.loc[_dmask, "site_id"].map(_fill_site_name)
 detail["WeekClass"] = detail["WeekClass"].map(clean_class)
 detail["Current_Week_Class"] = detail["Current_Week_Class"].map(clean_class)
 
 WEEKS = sorted(dqs["WeekKey"].dropna().astype(str).unique(), key=week_sort_key)
-CURRENT_WEEK = WEEKS[-1]
+_now = pd.Timestamp.now()
+_iso = _now.isocalendar()
+_partial_week = f"YR{str(_iso.year)[-2:]}W{_iso.week:02d}"
+if len(WEEKS) > 1 and WEEKS[-1] == _partial_week:
+    CURRENT_WEEK = WEEKS[-2]
+else:
+    CURRENT_WEEK = WEEKS[-1]
 print(f"Weeks: {WEEKS[0]} to {WEEKS[-1]} ({len(WEEKS)} weeks)")
 
-# The Power BI Week Level Trend visual filters WeekKey to YR25/YR26 and counts
-# source rows by calculated DQS_Score_Class, not collapsed dashboard sites.
 TREND_WEEKS = [week for week in WEEKS if ("YR25" in week or "YR26" in week) and week != "YR26W15"]
 TREND_WEEK_COUNTS = {}
 for week in TREND_WEEKS:
     counts = {"Good": 0, "Moderate": 0, "Critical": 0, "No_Data": 0}
     week_rows = dqs[dqs["WeekKey"].astype(str) == week]
-    for cls, count in week_rows["DQS_Score_Class"].value_counts().items():
-        counts[clean_class(cls)] = int(count)
+    for cls, count in week_rows["Class"].map(clean_class).value_counts().items():
+        if cls in counts:
+            counts[cls] = int(count)
     TREND_WEEK_COUNTS[week] = counts
 TREND_SENSOR_COUNT = int(dqs["site_id"].nunique())
 print(f"Trend weeks: {TREND_WEEKS[0]} to {TREND_WEEKS[-1]} ({len(TREND_WEEKS)} weeks)")
@@ -119,21 +151,36 @@ for week in WEEKS:
         counts[clean_class(cls)] = int(count)
     WEEK_CLASS_COUNTS[week] = counts
 
+_comp_col_sc = "data_completeness" if "data_completeness" in detail.columns else "uptime_10m_pct"
+
+def _sc_fleet_avg(series):
+    # Divide by full deployed population so missing sensors count as 0,
+    # matching how the fleet dashboard computes vendor uptime averages.
+    if not TREND_SENSOR_COUNT:
+        return None
+    s = pd.to_numeric(series, errors="coerce").fillna(0).sum()
+    return safe_float(s / TREND_SENSOR_COUNT, 2)
+
 WEEK_METRIC_AVERAGES = {}
 detail_week_source_col = "PeriodKey" if "PeriodKey" in detail.columns else "weekkey"
 for week in WEEKS:
     week_rows = detail[detail[detail_week_source_col].astype(str) == week]
     WEEK_METRIC_AVERAGES[week] = {
-        "completeness": safe_float(week_rows.get("data_completeness", week_rows.get("uptime_10m_pct")).mean(), 2) if not week_rows.empty else None,
-        "downtime": safe_float(week_rows["data_downtime"].mean(), 2) if not week_rows.empty else None,
-        "spike": safe_float(week_rows["spike_pct"].mean(), 2) if not week_rows.empty else None,
-        "flatline": safe_float(week_rows["flatline_pct"].mean(), 2) if not week_rows.empty else None,
+        "completeness": _sc_fleet_avg(week_rows[_comp_col_sc]),
+        "downtime":     _sc_fleet_avg(week_rows["data_downtime"]),
+        "spike":        _sc_fleet_avg(week_rows["spike_pct"]),
+        "flatline":     _sc_fleet_avg(week_rows["flatline_pct"]),
     }
 
-# The Detail page pivot has a visual TopN filter on WeekKey (Top 50) and an
-# inverted saved filter excluding YR26W02.
-PIVOT_WEEKS = [week for week in WEEKS[-50:] if week != "YR26W02"]
+# Pivot table shows full history (the source PBI's TopN=50 filter was dropped
+# per user request); YR26W02 stays excluded (inverted saved filter, unaffected
+# by the TopN change). Raw per-site readings stay windowed to the last
+# READINGS_WEEKS_BACK weeks below to keep readings/*.js file sizes small —
+# that window is intentionally decoupled from the pivot's now-unbounded range.
+PIVOT_WEEKS = [week for week in WEEKS if week != "YR26W02"]
 print(f"Pivot weeks: {PIVOT_WEEKS[0]} to {PIVOT_WEEKS[-1]} ({len(PIVOT_WEEKS)} weeks)")
+
+READINGS_WEEKS_BACK = 50
 
 meta["site_name"] = meta["site_name"].astype(str)
 meta = meta.drop_duplicates("site_name").set_index("site_name")
@@ -197,8 +244,15 @@ for site in all_sites:
     elif mh_number in mh_idx.index:
         mh_row = mh_idx.loc[mh_number]
 
-    lat = safe_float(m_row.get("latitude")) if m_row is not None else None
-    lon = safe_float(m_row.get("longitude")) if m_row is not None else None
+    if mh_row is not None:
+        lat = safe_float(mh_row.get("LATITUDE"))
+        lon = safe_float(mh_row.get("LONGITUDE"))
+    elif m_row is not None:
+        lat = safe_float(m_row.get("latitude"))
+        lon = safe_float(m_row.get("longitude"))
+    else:
+        lat = None
+        lon = None
     depth = safe_float(m_row.get("manhole_depth")) if m_row is not None else None
     install = safe_text(m_row.get("install_date")) if m_row is not None else None
 
@@ -256,11 +310,25 @@ print(f"  {len(DQS_ROWS)} sensor rows built")
 print(f"  missing geo rows: {missing_geo}")
 print(f"  missing manhole service/basin rows: {missing_mh}")
 
-print("Processing SmartCover sensor readings (4h resample)...")
+print(f"Processing SmartCover sensor readings (raw resolution, last {READINGS_WEEKS_BACK} weeks)...")
 site_id_to_name = {row["site_id"]: row["site_name"] for row in DQS_ROWS if row["site_id"]}
 wanted_site_ids = set(site_id_to_name)
 SENSOR_READINGS = {row["site_name"]: [] for row in DQS_ROWS}
 max_datetime = None
+
+# Only keep readings that fall within the last READINGS_WEEKS_BACK weeks to control file size
+def _week_start(wk):
+    m = re.match(r"YR(\d+)W(\d+)", wk)
+    if not m:
+        return None
+    year, week = 2000 + int(m.group(1)), int(m.group(2))
+    jan4 = pd.Timestamp(year, 1, 4)
+    monday1 = jan4 - pd.Timedelta(days=(jan4.dayofweek))
+    return monday1 + pd.Timedelta(weeks=week - 1)
+
+_readings_weeks = WEEKS[-READINGS_WEEKS_BACK:]
+_pivot_start = _week_start(_readings_weeks[0])
+_pivot_end   = _week_start(_readings_weeks[-1]) + pd.Timedelta(weeks=1)
 
 for path in sorted(READINGS_DIR.glob("*.parquet")):
     print(f"  {path.name}")
@@ -270,23 +338,22 @@ for path in sorted(READINGS_DIR.glob("*.parquet")):
     if readings.empty:
         continue
     readings["datetime"] = pd.to_datetime(readings["datetime"])
+    readings = readings[(readings["datetime"] >= _pivot_start) & (readings["datetime"] < _pivot_end)]
+    if readings.empty:
+        continue
     file_max = readings["datetime"].max()
     if pd.notna(file_max):
         max_datetime = file_max if max_datetime is None else max(max_datetime, file_max)
 
-    grouped = (
-        readings.set_index("datetime")
-        .groupby("site_id")["level"]
-        .resample("4h")
-        .mean()
-        .dropna()
-    )
-
-    for (site_id, timestamp), value in grouped.items():
+    readings = readings.dropna(subset=["level"]).sort_values("datetime")
+    ts_ms = (readings["datetime"].astype(np.int64) // 10 ** 6)
+    for site_id, grp in readings.assign(ts_ms=ts_ms).groupby("site_id"):
         site = site_id_to_name.get(str(site_id))
         if not site:
             continue
-        SENSOR_READINGS[site].append([int(timestamp.timestamp() * 1000), round(float(value), 2)])
+        SENSOR_READINGS[site].extend(
+            [int(t), round(float(v), 2)] for t, v in zip(grp["ts_ms"], grp["level"])
+        )
 
 for site, points in SENSOR_READINGS.items():
     points.sort(key=lambda item: item[0])
@@ -314,7 +381,18 @@ payload = [
     f"window.WEEK_METRIC_AVERAGES = {json.dumps(WEEK_METRIC_AVERAGES, separators=(',', ':'))};",
     f"window.PIVOT_WEEKS = {json.dumps(PIVOT_WEEKS)};",
     f"window.DQS_ROWS = {json.dumps(DQS_ROWS, separators=(',', ':'))};",
-    f"window.SENSOR_READINGS = {json.dumps(SENSOR_READINGS, separators=(',', ':'))};",
+    "window.SENSOR_READINGS = {};",
 ]
 OUT.write_text("\n".join(payload), encoding="utf-8")
 print(f"data.js written - {OUT.stat().st_size / 1024:.0f} KB")
+
+print("Writing per-sensor readings files...")
+readings_dir = ROOT / "readings"
+readings_dir.mkdir(exist_ok=True)
+for row in DQS_ROWS:
+    site_name = row["site_name"]
+    site_id   = row["site_id"]
+    points    = SENSOR_READINGS.get(site_name, [])
+    content   = f'window.SENSOR_READINGS[{json.dumps(site_name)}]={json.dumps(points, separators=(",", ":"))};'
+    (readings_dir / f"{site_id}.js").write_text(content, encoding="utf-8")
+print(f"  {len(DQS_ROWS)} files written to readings/")

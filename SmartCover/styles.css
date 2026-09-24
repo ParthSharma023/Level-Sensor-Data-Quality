@@ -40,6 +40,32 @@ body {
   border-bottom: 1px solid rgba(122, 156, 199, 0.12);
 }
 
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.back-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: rgba(122, 156, 199, 0.1);
+  border: 1px solid rgba(122, 156, 199, 0.25);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 18px;
+  transition: background 0.15s;
+}
+.back-btn:hover {
+  background: rgba(122, 156, 199, 0.22);
+}
+
 .topbar h1 {
   margin: 0;
   font-size: 34px;

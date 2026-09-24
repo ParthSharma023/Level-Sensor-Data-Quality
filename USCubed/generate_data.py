@@ -12,8 +12,8 @@ Patch files extend DQS_ROWS[site].weeks — include them in index.html
 <script> tags AFTER data-core.js if deeper pivot history is wanted.
 """
 
-import json, glob, os, math
-from datetime import datetime
+import json, glob, os, math, re
+from datetime import datetime, date
 from pathlib import Path
 
 import pandas as pd
@@ -21,7 +21,7 @@ import pandas as pd
 HERE = Path(__file__).parent
 
 # ── E: drive paths ────────────────────────────────────────────────────
-P_META   = r'E:\processed\api_vendors\uscubed\wwip_api_uscubed_site_metadata'
+P_MAINT_NEW = r'E:\landing\uscubed\maintenance\new_maintenance.csv'   # authoritative site metadata
 P_WQ     = r'E:\processed\data_quaility_checker\dqr_us_cubed_weekly_quality'
 P_DIAG   = r'E:\processed\data_quaility_checker\dqr_us_cubed_detailed_diagnostics'
 P_MAINT  = r'E:\processed\data_quaility_checker\dqr_us_cubed_maintenance_schedule'
@@ -29,8 +29,8 @@ P_READ   = r'E:\processed\api_vendors\uscubed\wwip_uscubed_api_and_historical'
 P_MH     = r'E:\landing\GIS Database\01_Infrastructure\Sewer_Network\Manholes.csv'
 
 CORE_WEEKS     = 26   # weeks kept per site in data-core.js
-PIVOT_WEEKS    = 16   # pivot table column count
-READINGS_WEEKS = 2    # weeks of sensor readings (hourly averages)
+PIVOT_WEEKS    = None  # pivot table column count; None = full history (source PBI's TopN=104 filter dropped per user request)
+READINGS_WEEKS = None  # None = all available history; per-sensor files, lazy-loaded on click
 
 
 def read_parquet_folder(path):
@@ -48,17 +48,39 @@ def _r(v):
         return None
 
 
+def _coord(v):
+    try:
+        f = float(v)
+        return round(f, 6) if not math.isnan(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_site_name(name):
+    """Strip -digits suffix and uppercase. 'II066017-592357' -> 'II066017', 'ib010' -> 'IB010'."""
+    if not isinstance(name, str):
+        return name
+    n = re.sub(r'-\d+$', '', name.strip())
+    return n.upper()
+
+
 # ─────────────────────────────────────────────────────────────────────
 print('Loading source tables...')
-meta   = read_parquet_folder(P_META)
+nm     = pd.read_csv(P_MAINT_NEW)
 wq     = read_parquet_folder(P_WQ)
 diag   = read_parquet_folder(P_DIAG)
 maint  = read_parquet_folder(P_MAINT)
 reads  = read_parquet_folder(P_READ)
 mh     = pd.read_csv(P_MH, encoding='cp1252', encoding_errors='replace', low_memory=False,
-                     usecols=['MH_NUMBER', 'SERVICE_AR', 'METERBASIN'])
+                     usecols=['MH_NUMBER', 'SERVICE_AR', 'METERBASIN', 'LONGITUDE', 'LATITUDE'])
 
-print(f'  meta:  {len(meta):,} rows | {meta["site_id"].nunique():,} sites')
+# Normalize site names across all tables
+wq['site_name_norm']    = wq['site_name'].apply(normalize_site_name)
+reads['site_name_norm'] = reads['site_name'].apply(normalize_site_name)
+nm['site_name_norm']    = nm['siteName'].apply(normalize_site_name)
+mh['site_name_norm']    = mh['MH_NUMBER'].apply(normalize_site_name)
+
+print(f'  new_maintenance: {len(nm):,} rows | {nm["site_name_norm"].nunique():,} sites')
 print(f'  wq:    {len(wq):,} rows | {wq["site_id"].nunique():,} sites | {wq["weekkey"].nunique()} weeks')
 print(f'  diag:  {len(diag):,} rows')
 print(f'  maint: {len(maint):,} rows')
@@ -66,52 +88,66 @@ print(f'  reads: {len(reads):,} rows')
 print(f'  mh:    {len(mh):,} rows')
 
 # ── Week list ─────────────────────────────────────────────────────────
-all_weeks       = sorted(wq['weekkey'].dropna().unique().tolist())
-current_week    = all_weeks[-1]
+all_weeks = sorted(wq['weekkey'].dropna().unique().tolist())
+
+# Last-complete-week guard: step back if most recent week == current ISO week
+_today      = date.today().isocalendar()
+_cur_iso_wk = f'YR{str(_today.year)[2:]}W{_today.week:02d}'
+if all_weeks and all_weeks[-1] == _cur_iso_wk:
+    current_week = all_weeks[-2]
+    print(f'  Note: {all_weeks[-1]} is in-progress — using {current_week} as CURRENT_WEEK')
+else:
+    current_week = all_weeks[-1]
+
 core_week_set   = set(all_weeks[-CORE_WEEKS:])
-pivot_week_list = all_weeks[-PIVOT_WEEKS:]
+pivot_week_list = all_weeks if PIVOT_WEEKS is None else all_weeks[-PIVOT_WEEKS:]
 last_refresh    = datetime.now().strftime('%Y-%m-%d %H:%M')
 
 # Group weeks outside core by ISO-year prefix (YR21, YR22, ...)
 hist_by_year = {}
 for wk in all_weeks:
     if wk not in core_week_set:
-        yr = wk[:4]   # 'YR25', 'YR24', ...
+        yr = wk[:4]
         hist_by_year.setdefault(yr, []).append(wk)
 
-print(f'\nAll weeks: {all_weeks[0]} → {current_week} ({len(all_weeks)} total)')
-print(f'Core weeks: last {CORE_WEEKS} ({all_weeks[-CORE_WEEKS]} → {current_week})')
+print(f'\nAll weeks: {all_weeks[0]} -> {all_weeks[-1]} ({len(all_weeks)} total)')
+print(f'Core weeks: last {CORE_WEEKS} ({all_weeks[-CORE_WEEKS]} -> {all_weeks[-1]})')
+print(f'CURRENT_WEEK: {current_week}')
 print(f'History files to write: {sorted(hist_by_year.keys())}')
 
-# ── Site metadata (latest record per site) ────────────────────────────
-meta_latest = (
-    meta.sort_values('requested_datetime', ascending=False)
-        .drop_duplicates('site_id')
-        [['site_id', 'site_name', 'latitude', 'longitude', 'manhole_depth']]
-)
+# ── Site roster: site_id -> normalized name (from WQ data) ────────────
+_wq_id_norm = (wq[['site_id', 'site_name_norm']]
+               .drop_duplicates('site_id')
+               .copy())
+_wq_id_norm['_sid'] = pd.to_numeric(_wq_id_norm['site_id'], errors='coerce')
+_wq_id_norm = _wq_id_norm.dropna(subset=['_sid'])
+sid_to_norm = dict(zip(_wq_id_norm['_sid'].astype(int), _wq_id_norm['site_name_norm']))
 
-# ── Manholes join ─────────────────────────────────────────────────────
-mh_slim = (mh.drop_duplicates('MH_NUMBER')
-             .rename(columns={'MH_NUMBER': 'site_name',
-                               'SERVICE_AR': 'service_area',
-                               'METERBASIN': 'meter_basin'}))
+# ── new_maintenance lookup (normalized name -> metadata) ──────────────
+nm_dedup = nm.drop_duplicates('site_name_norm').set_index('site_name_norm')
+
+# ── Manholes lookup (normalized name -> svc/basin + GIS coords) ───────
+mh_dedup = mh.drop_duplicates('site_name_norm').set_index('site_name_norm')
 
 # ── Maintenance set ───────────────────────────────────────────────────
 maint_set = set(zip(maint['site_id'].astype(str), maint['weekkey'].astype(str)))
 
-# ── Weekly quality lookup ─────────────────────────────────────────────
+# ── Weekly quality lookup (by site_id) ───────────────────────────────
 print('\nBuilding weekly quality lookup...')
 wq2 = wq[['site_id', 'weekkey', 'dqs', 'class']].copy().rename(columns={'class': 'dqs_class'})
 wq2['dqs'] = pd.to_numeric(wq2['dqs'], errors='coerce')
 wq_lookup = {}
 for row in wq2.itertuples(index=False):
-    sid = int(row.site_id)
+    try:
+        sid = int(float(row.site_id))
+    except (TypeError, ValueError):
+        continue
     wq_lookup.setdefault(sid, {})[row.weekkey] = {
         'dqs':   _r(row.dqs),
         'class': row.dqs_class or 'No_Data',
     }
 
-# ── Diagnostics lookup (mean per site+week across periods) ────────────
+# ── Diagnostics lookup (by site_id) ──────────────────────────────────
 print('Building diagnostics lookup...')
 diag2 = (diag[['site_id', 'weekkey', 'data_completeness', 'data_downtime', 'spike_pct', 'flatline_pct']]
          .copy())
@@ -120,7 +156,10 @@ for c in ['data_completeness', 'data_downtime', 'spike_pct', 'flatline_pct']:
 diag_agg = diag2.groupby(['site_id', 'weekkey'], as_index=False).mean(numeric_only=True)
 diag_lookup = {}
 for row in diag_agg.itertuples(index=False):
-    sid = int(row.site_id)
+    try:
+        sid = int(float(row.site_id))
+    except (TypeError, ValueError):
+        continue
     diag_lookup.setdefault(sid, {})[row.weekkey] = {
         'completeness': _r(row.data_completeness),
         'downtime':     _r(row.data_downtime),
@@ -128,22 +167,27 @@ for row in diag_agg.itertuples(index=False):
         'flatline':     _r(row.flatline_pct),
     }
 
-# ── Sensor readings (hourly averages, last N weeks) ───────────────────
-print(f'Building sensor readings (last {READINGS_WEEKS} weeks, hourly)...')
+# ── Sensor readings (raw resolution, per-sensor lazy-load files) ──────
+print('Building sensor readings (full history, raw resolution, per-sensor files)...')
 reads['datetime'] = pd.to_datetime(reads['datetime'])
-cutoff = reads['datetime'].max() - pd.Timedelta(weeks=READINGS_WEEKS)
-reads_recent = reads[reads['datetime'] >= cutoff].copy()
-reads_recent['hour'] = reads_recent['datetime'].dt.floor('h')
-reads_hourly = (reads_recent.dropna(subset=['level'])
-                             .groupby(['site_name', 'hour'], as_index=False)['level'].mean())
-reads_hourly['ts'] = reads_hourly['hour'].astype('int64') // 10**6
+reads_recent = reads.dropna(subset=['level']).copy()
+reads_recent['ts'] = reads_recent['datetime'].astype('int64') // 10**6
 
-readings_lookup = {}
-for (site_name,), grp in reads_hourly.groupby(['site_name']):
+readings_by_site = {}
+for (norm_name,), grp in reads_recent.groupby(['site_name_norm']):
     grp_sorted = grp.sort_values('ts')
-    readings_lookup[site_name] = [[int(r.ts), round(float(r.level), 2)]
-                                   for r in grp_sorted.itertuples(index=False)]
-print(f'  {len(readings_lookup):,} sites with readings')
+    readings_by_site[norm_name] = [[int(r.ts), round(float(r.level), 2)]
+                                    for r in grp_sorted.itertuples(index=False)]
+print(f'  {len(readings_by_site):,} sites with readings (full history)')
+
+# Write per-sensor files — loaded on demand when user clicks a sensor row
+readings_dir = HERE / 'readings'
+readings_dir.mkdir(exist_ok=True)
+for norm_name, points in readings_by_site.items():
+    content = (f'window.SENSOR_READINGS[{json.dumps(norm_name)}]='
+               f'{json.dumps(points, separators=(",", ":"))};')
+    (readings_dir / f'{norm_name}.js').write_text(content, encoding='utf-8')
+print(f'  {len(readings_by_site)} files written to readings/')
 
 # ── Build week entry dict ─────────────────────────────────────────────
 def make_week_entry(sid, wk):
@@ -167,23 +211,30 @@ active_site_ids = set(wq_lookup.keys())
 dqs_rows = []
 site_name_to_sid = {}
 
-for _, m_row in meta_latest.iterrows():
-    sid = int(m_row['site_id'])
-    if sid not in active_site_ids:
+for sid in sorted(active_site_ids):
+    norm_name = sid_to_norm.get(sid)
+    if norm_name is None:
         continue
 
-    site_name = str(m_row['site_name']) if pd.notna(m_row['site_name']) else f'SITE-{sid}'
-    site_name_to_sid[site_name] = sid
+    # Metadata from new_maintenance
+    nm_row = nm_dedup.loc[norm_name] if norm_name in nm_dedup.index else None
 
-    mh_match = mh_slim[mh_slim['site_name'] == site_name]
-    svc  = str(mh_match['service_area'].iloc[0]) if len(mh_match) else ''
-    bsn  = str(mh_match['meter_basin'].iloc[0])  if len(mh_match) else ''
-    svc  = '' if svc in ('nan', 'None') else svc
-    bsn  = '' if bsn in ('nan', 'None') else bsn
+    # GIS from manholes (preferred for lat/lon)
+    mh_row = mh_dedup.loc[norm_name] if norm_name in mh_dedup.index else None
 
-    lat   = _r(m_row['latitude'])
-    lon   = _r(m_row['longitude'])
-    depth = _r(m_row['manhole_depth'])
+    # Coordinates: prefer GIS, fallback to new_maintenance
+    gis_lat = _coord(mh_row['LATITUDE'])  if mh_row is not None and pd.notna(mh_row.get('LATITUDE'))  else None
+    gis_lon = _coord(mh_row['LONGITUDE']) if mh_row is not None and pd.notna(mh_row.get('LONGITUDE')) else None
+    nm_lat  = _coord(nm_row['latitude'])  if nm_row is not None else None
+    nm_lon  = _coord(nm_row['longitude']) if nm_row is not None else None
+    lat = gis_lat if gis_lat is not None else nm_lat
+    lon = gis_lon if gis_lon is not None else nm_lon
+    depth = _r(nm_row['manholeDepth']) if nm_row is not None else None
+
+    svc = str(mh_row['SERVICE_AR']) if mh_row is not None else ''
+    bsn = str(mh_row['METERBASIN']) if mh_row is not None else ''
+    svc = '' if svc in ('nan', 'None') else svc
+    bsn = '' if bsn in ('nan', 'None') else bsn
 
     # Core weeks only
     core_weeks = {}
@@ -195,9 +246,10 @@ for _, m_row in meta_latest.iterrows():
     if not core_weeks:
         continue
 
+    site_name_to_sid[norm_name] = sid
     cur = core_weeks.get(current_week, {})
     dqs_rows.append({
-        'site_name':     site_name,
+        'site_name':     norm_name,
         'service_area':  svc,
         'meter_basin':   bsn,
         'lat':           lat,
@@ -216,15 +268,24 @@ for _, m_row in meta_latest.iterrows():
 
 print(f'  {len(dqs_rows):,} DQS rows assembled')
 
-# ── Pre-computed aggregates (all 230 weeks) ───────────────────────────
+# Validation: report sites with no entry in new_maintenance
+unmatched = [r['site_name'] for r in dqs_rows if r['site_name'] not in nm_dedup.index]
+if unmatched:
+    print(f'  WARNING: {len(unmatched)} sites not in new_maintenance (no lat/lon/depth from NM):')
+    for n in sorted(unmatched)[:20]:
+        print(f'    {n}')
+    if len(unmatched) > 20:
+        print(f'    ... and {len(unmatched)-20} more')
+
+# ── Pre-computed aggregates (all weeks) ───────────────────────────────
 print('Pre-computing aggregates over all weeks...')
-# Use wq_lookup directly for speed (avoids iterating DQS_ROWS for historic weeks)
-week_class_counts   = {}
+week_class_counts    = {}
 week_metric_averages = {}
+_n_sensors = len(wq_lookup)  # full deployed population — same denominator for every week
 
 for wk in all_weeks:
     cls_c = {'Good': 0, 'Moderate': 0, 'Critical': 0, 'No_Data': 0}
-    comp_v, down_v, spike_v, flat_v = [], [], [], []
+    comp_sum = down_sum = spike_sum = flat_sum = 0.0
 
     for sid, wk_dict in wq_lookup.items():
         wd = wk_dict.get(wk)
@@ -235,21 +296,21 @@ for wk in all_weeks:
             cls_c['No_Data'] += 1
 
         dd = diag_lookup.get(sid, {}).get(wk, {})
-        if dd.get('completeness') is not None: comp_v.append(dd['completeness'])
-        if dd.get('downtime')     is not None: down_v.append(dd['downtime'])
-        if dd.get('spike')        is not None: spike_v.append(dd['spike'])
-        if dd.get('flatline')     is not None: flat_v.append(dd['flatline'])
+        comp_sum  += dd['completeness'] if dd.get('completeness') is not None else 0.0
+        down_sum  += dd['downtime']     if dd.get('downtime')     is not None else 0.0
+        spike_sum += dd['spike']        if dd.get('spike')        is not None else 0.0
+        flat_sum  += dd['flatline']     if dd.get('flatline')     is not None else 0.0
 
     week_class_counts[wk] = cls_c
 
-    def _avg(lst):
-        return round(sum(lst) / len(lst), 1) if lst else None
+    def _fleet_avg(s):
+        return round(s / _n_sensors, 1) if _n_sensors else None
 
     week_metric_averages[wk] = {
-        'completeness': _avg(comp_v),
-        'downtime':     _avg(down_v),
-        'spike':        _avg(spike_v),
-        'flatline':     _avg(flat_v),
+        'completeness': _fleet_avg(comp_sum),
+        'downtime':     _fleet_avg(down_sum),
+        'spike':        _fleet_avg(spike_sum),
+        'flatline':     _fleet_avg(flat_sum),
     }
 
 # ── Filter lists ──────────────────────────────────────────────────────
@@ -268,9 +329,9 @@ def write_js(path, lines):
 # ── data-core.js ──────────────────────────────────────────────────────
 print('\nWriting output files...')
 core_lines = [
-    '// data-core.js — USCubed Data Quality Tracker',
+    '// data-core.js -- USCubed Data Quality Tracker',
     f'// Generated: {last_refresh}',
-    '// DO NOT EDIT — regenerate with: python generate_data.py',
+    '// DO NOT EDIT -- regenerate with: python generate_data.py',
     '',
     f'window.WEEKS             = {jc(all_weeks)};',
     f'window.PIVOT_WEEKS       = {jc(pivot_week_list)};',
@@ -281,7 +342,7 @@ core_lines = [
     f'window.TREND_WEEKS       = {jc(all_weeks)};',
     f'window.TREND_SENSOR_COUNT= {len(dqs_rows)};',
     f'window.DQS_ROWS          = {jc(dqs_rows)};',
-    f'window.SENSOR_READINGS   = {jc(readings_lookup)};',
+    'window.SENSOR_READINGS   = {};',
     f'window.WEEK_CLASS_COUNTS = {jc(week_class_counts)};',
     f'window.WEEK_METRIC_AVERAGES = {jc(week_metric_averages)};',
     f'window.TREND_WEEK_COUNTS = window.WEEK_CLASS_COUNTS;',
@@ -289,14 +350,12 @@ core_lines = [
 write_js(HERE / 'data-core.js', core_lines)
 
 # ── data-YRxx.js history patch files ─────────────────────────────────
-# Build a name→sid lookup for patching
 for yr_key in sorted(hist_by_year.keys()):
     yr_weeks = hist_by_year[yr_key]
-    # hist[site_name] = {weekkey: entry, ...}
     hist = {}
     for r in dqs_rows:
-        site_name = r['site_name']
-        sid = site_name_to_sid.get(site_name)
+        norm_name = r['site_name']
+        sid = site_name_to_sid.get(norm_name)
         if sid is None:
             continue
         site_hist = {}
@@ -305,11 +364,11 @@ for yr_key in sorted(hist_by_year.keys()):
             if entry:
                 site_hist[wk] = entry
         if site_hist:
-            hist[site_name] = site_hist
+            hist[norm_name] = site_hist
 
     patch_lines = [
-        f'// data-{yr_key}.js — historical week patch for USCubed dashboard',
-        f'// Generated: {last_refresh}  |  Weeks: {yr_weeks[0]} → {yr_weeks[-1]}',
+        f'// data-{yr_key}.js -- historical week patch for USCubed dashboard',
+        f'// Generated: {last_refresh}  |  Weeks: {yr_weeks[0]} -> {yr_weeks[-1]}',
         '// Load AFTER data-core.js to extend pivot history.',
         '(function(){',
         f'var H={jc(hist)};',
@@ -321,7 +380,7 @@ for yr_key in sorted(hist_by_year.keys()):
 
 print(f'\nDone.')
 print(f'  {len(dqs_rows):,} sensors  |  {len(all_weeks)} weeks total  |  core has last {CORE_WEEKS}')
-print(f'  {len(readings_lookup):,} sites with readings  |  {len(service_areas)} service areas  |  {len(meter_basins)} basins')
+print(f'  {len(readings_by_site):,} sites with readings  |  {len(service_areas)} service areas  |  {len(meter_basins)} basins')
 print(f'\nAdd to index.html after data-core.js (optional deeper pivot history):')
 for yr_key in sorted(hist_by_year.keys(), reverse=True):
     print(f'  <script src="data-{yr_key}.js"></script>')
